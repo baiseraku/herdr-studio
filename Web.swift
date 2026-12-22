@@ -8,6 +8,7 @@ struct Slot: Decodable {
     let path: String
     let revision: Int
     let x, y, width, height, viewportWidth, viewportHeight: CGFloat
+    let hostX, hostY: CGFloat
     let visible: Bool
 }
 
@@ -47,16 +48,19 @@ final class Preview: NSObject, WKNavigationDelegate {
               !host.isHidden, let screen = NSScreen.screens.first,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { return nil }
+        var matches: [(Int,NSRect)] = []
         for w in windows where w["kCGWindowOwnerPID"] as? Int32 == host.processIdentifier
                               && w["kCGWindowLayer"] as? Int == 0 {
             guard let b = w["kCGWindowBounds"] as? [String: CGFloat],
                   let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
                   let number = w["kCGWindowNumber"] as? Int,
                   abs(width-slot.viewportWidth) < 6, abs(height-slot.viewportHeight) < 6 else { continue }
-            return (number, NSRect(x: x+slot.x, y: screen.frame.maxY-y-slot.y-slot.height,
-                                   width: slot.width, height: slot.height))
+            guard abs(x-slot.hostX)<6, abs(y-slot.hostY)<6 else { continue }
+            matches.append((number, NSRect(x: x+slot.x, y: screen.frame.maxY-y-slot.y-slot.height,
+                                   width: slot.width, height: slot.height)))
         }
-        return nil
+        if let pinned=hostID { return matches.first { $0.0 == pinned } }
+        return matches.count == 1 ? matches.first : nil
     }
 
     func tick() {

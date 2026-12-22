@@ -4,13 +4,19 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import sys
+import subprocess
 import tempfile
 import time
 
 sys.path.insert(0, "/Applications/Ferret.app/Contents/Resources")
+if (__name__ == "__main__" and sys.argv[1:2] == ["detect"]
+        and not Path("/Applications/Ferret.app/Contents/Resources/remote_mcp").is_dir()):
+    print("{}")
+    sys.exit(0)
 from remote_mcp import binding, remote_ops
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import remote_save
+from edits import safe_name
 from preview_mcp.safety import check_sensitive, max_file_bytes
 
 CONFIG = Path.home() / "Library/Application Support/Ferret/config.json"
@@ -117,6 +123,29 @@ def request(op, cwd, path="", identifier="", key="", directory=""):
                 "writable": ws.sandbox in ("workspace-write", "full-access")}
     if not ws or ws.id != identifier:
         raise PreviewError("镜像已解绑，请重新打开工作区")
+    if op == "confirm":
+        binding.check_sandbox(ws.sandbox, "read", ".", ws.remote_path)
+        if not key or key != remote_save.identity(ws):
+            raise PreviewError("镜像绑定已变化")
+        records = json.loads(path)
+        allowed = {}
+        for when, name, order in records[-20:]:
+            target = PurePosixPath(ws.remote_path) / name
+            try:
+                rel = relative(ws, str(target))
+            except PreviewError:
+                continue
+            if safe_name(target):
+                allowed[rel] = (when, str(target), order)
+        if not allowed:
+            return {}
+        rows = remote_ops.stat_many(ws, list(allowed), regular_only=True)
+        valid = []
+        for rel, (when, target, order) in allowed.items():
+            row = rows.get(rel)
+            if row and row["type"] == "file" and row["mtimeNs"] // 1000000 >= when:
+                valid.append([row["mtimeNs"] // 1000000, target, order, str(row["mtimeNs"])])
+        return {"confirmed": valid}
     rel = relative(ws, path)
     binding.check_sandbox(ws.sandbox, "read", path, ws.remote_path)
     if key and key != remote_save.identity(ws):
@@ -130,7 +159,9 @@ def request(op, cwd, path="", identifier="", key="", directory=""):
         return remote_save.save(ws, rel, key, original, modified, binding, remote_ops)
     if op == "list":
         return listing(ws, path)
-    if op in ("get", "refresh"):
+    if op == "follow" and not safe_name(PurePosixPath(path)):
+        raise PreviewError("此路径不允许自动预览")
+    if op in ("get", "refresh", "follow"):
         return snapshot(ws, rel, op == "refresh")
     raise PreviewError("不支持的预览操作")
 
@@ -141,6 +172,10 @@ if __name__ == "__main__":
         result = request(*sys.argv[1:])
     except PreviewError as exc:
         result = {"error": str(exc)}
+    except PermissionError:
+        result = {"error": "远程访问被拒绝，请检查权限"}
+    except (TimeoutError, subprocess.TimeoutExpired):
+        result = {"error": "远程操作超时，请检查连接后重试"}
     except Exception:
         result = {"error": "远端保存未确认，请检查连接和写入权限" if sys.argv[1]=="save" else "远程读取失败，请检查 Ferret 绑定和 SSH 连接后刷新"}
     print(json.dumps(result, ensure_ascii=False))

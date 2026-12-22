@@ -3,6 +3,8 @@ import csv
 import itertools
 import json
 import re
+import posixpath
+from urllib.parse import unquote
 import sys
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -16,7 +18,17 @@ def sheet(path):
         strings = []
         if 'xl/sharedStrings.xml' in archive.namelist():
             strings = [''.join(s.itertext()) for s in xml('xl/sharedStrings.xml')]
-        for row in xml('xl/worksheets/sheet1.xml').iterfind('.//{*}row'):
+        links = {r.get('Id'): r.get('Target') for r in xml('xl/_rels/workbook.xml.rels')
+                 if r.get('Type','').endswith('/worksheet') and r.get('TargetMode','Internal') == 'Internal'}
+        for tab in xml('xl/workbook.xml').iterfind('.//{*}sheet'):
+            rid = next((v for k,v in tab.attrib.items() if k.endswith('}id')), None)
+            if tab.get('state','visible') == 'visible' and rid in links:
+                target = posixpath.normpath(posixpath.join('xl',unquote(links[rid]))).lstrip('/')
+                if target.startswith('xl/') and target.endswith('.xml'):
+                    break
+        else:
+            raise ValueError('no visible worksheet')
+        for row in xml(target).iterfind('.//{*}row'):
             cells = []
             for c in row.findall('{*}c'):
                 col = 0

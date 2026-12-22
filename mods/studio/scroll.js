@@ -10,13 +10,15 @@ export function toggleSplit(d,cx) {
   if(!d.split) {
     d.source=previous;
     if(!d.input) {
+      d.probe=TextareaState.new({value:""});
+      d.probe.set_auto_grow(1,400000);
       d.input=TextareaState.new({value:previous.value()});
       d.input.set_auto_grow(1,400000);
       d.input.on("change",(_,cx)=>{
         if(d.code!==d.input) return;
         d.dirty=d.code.value()!==d.baseline;
         d.confirm=null;
-        d.reveal=true;
+        revealCursor(d);
         cx.notify();
       });
     }
@@ -26,10 +28,17 @@ export function toggleSplit(d,cx) {
   d.code.set_selected_range(selection);
   d.split=!d.split;
   d.compare=false;
-  d.reveal=d.split && selection.end>0;
+  if(d.split) revealCursor(d);
   d.progress??=0;
   d.code.focus();
   cx.notify();
+}
+
+// Measure the actual wrapped prefix with the same native control and font.
+function revealCursor(d) {
+  const code=d.code, end=code.selected_range().end;
+  d.probe.set_value(code.value().slice(0,end)+"\u200b");
+  d.measure=(d.measure||0)+1;
 }
 
 function extent(d,key) {
@@ -39,7 +48,7 @@ function extent(d,key) {
 export function wheel(d,key,dy) {
   const length=extent(d,key)||extent(d,key==="sourcePane"?"previewPane":"sourcePane");
   if(!length) return;
-  d.reveal=false;
+  d.cancelMeasure=d.measure;
   d.progress=Math.max(0,Math.min(1,d.progress-dy/length));
 }
 
@@ -66,19 +75,28 @@ function pane(d,key,child) {
 
 export function splitView(d,path) {
   const text=d.code.value();
-  if(d.reveal && d.sourcePaneHeight && d.sourcePaneView) {
-    const pos=d.code.selected_range().end;
-    const rows=text.split("\n").length;
-    const line=text.slice(0,pos).split("\n").length;
-    const y=(line-0.5)*d.sourcePaneHeight/rows;
-    const length=extent(d,"sourcePane");
-    const top=length*d.progress;
-    if(length && (y<top+10 || y>top+d.sourcePaneView-10))
-      d.progress=Math.max(0,Math.min(1,(y-d.sourcePaneView/2)/length));
-    d.reveal=false;
-  }
-  return v_flex().flex_1().min_h(0)
-    .child(pane(d,"sourcePane",Textarea.new(d.code).font_family(settings().font_family).text_size(13).w_full()))
+  const generation=d.measure;
+  const field=state=>Textarea.new(state).font_family(settings().font_family).text_size(13).w_full();
+  return v_flex().id("split-markdown").relative().flex_1().min_h(0).overflow_hidden()
+    .on_key_up((e,cx)=>{
+      if(["up","down","left","right","home","end","pageup","pagedown"].includes(e.key)) {
+        revealCursor(d);
+        cx.notify();
+      }
+    })
+    .child(div().id("prefix-"+generation).absolute().left(12).right(12).bottom_full().opacity(0)
+      .on_size_change((size,cx)=>{
+        if(!d.split || d.measure!==generation || d.cancelMeasure===generation) return;
+        const length=extent(d,"sourcePane");
+        if(!length) return;
+        const y=size.height/settings().zoom;
+        const top=length*d.progress;
+        if(y<top+18 || y>top+d.sourcePaneView-16) {
+          d.progress=Math.max(0,Math.min(1,(y-d.sourcePaneView/2)/length));
+          cx.notify();
+        }
+      }).child(field(d.probe)))
+    .child(pane(d,"sourcePane",field(d.code)))
     .child(div().h(2).w_full().flex_none().bg(theme().dim))
     .child(pane(d,"previewPane",TextView.markdown("draft-"+path,text).selectable(true).text_size(15)));
 }

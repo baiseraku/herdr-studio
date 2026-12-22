@@ -1,3 +1,4 @@
+import { request } from "./transport.js";
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { home, appHome, agents, panes, watchFolder, theme, exec } from "herdr";
@@ -26,14 +27,15 @@ export function trackWork(pair) {
   return !!current && (current.status==="working" || now-pair.lastWork<2500);
 }
 
-function receive(view,pair,cx,file,when,mirror) {
+function receive(view,pair,cx,file,when,mirror,version) {
   if(view.pair!==pair || view.closed || when<(pair.latest||0)) return;
   if(mirror) {
     const base=clean(mirror.root);
     if(!file.startsWith("/")) file=base+"/"+file;
     if(!file.startsWith(base+"/") || file.split("/").includes("..")) return;
   }
-  if(pair.latest===when && pair.lastFile===file) return;
+  if(pair.latest===when && pair.lastFile===file && pair.lastVersion===version) return;
+  pair.lastVersion=version;
   pair.latest=when;
   pair.lastFile=file;
   pair.pending={file,mirror};
@@ -49,6 +51,7 @@ export function follow(view,pair,cx) {
   if(!root || root===home() || root==="/" || pair.mine.on || !pair.terminal) return;
   const valid=()=>!view.closed && view.followId===id && view.pair===pair;
   let since=Date.now()-1000;
+  let batch=0;
   cx.spawn(async cx=>{
     while(valid()) {
       let paths;
@@ -73,7 +76,7 @@ export function follow(view,pair,cx) {
       // Two active agents in one checkout cannot be distinguished by a directory watch.
       const jobs=agents().filter(a=>a.status==="working" && a.address!==pair.terminal);
       if(panes().some(p=>p.cwd && (p.cwd===root || p.cwd.startsWith(root+"/")) && jobs.some(a=>a.pane===p.pane))) continue;
-      const observed=Date.now();
+      const observed=Date.now(), sequence=++batch;
       cx.spawn(async cx=>{
         await cx.sleep(mirror?500:140);
         if(!valid()) return;
@@ -83,8 +86,22 @@ export function follow(view,pair,cx) {
           if(!valid() || result.code!==0) return;
           const edits=JSON.parse(result.stdout);
           if(!edits.length) return;
-          const [when,path]=edits[edits.length-1];
-          receive(view,pair,cx,path,when,mirror);
+          if(mirror) {
+            // Ferret logs intent before SSH completion. Only follow a confirmed file.
+            const records=edits.map(([when,path,order],i)=>[when,path,order||[0,i]]);
+            for(const delay of [0,900,2500,6000]) {
+              if(delay) await cx.sleep(delay);
+              if(!valid() || sequence!==batch) return;
+              const {confirmed=[]}=await request("confirm",pair.mine,JSON.stringify(records));
+              if(!valid() || sequence!==batch) return;
+              const latest=confirmed.sort(([a,,x],[b,,y])=>a-b || x[0]-y[0] || x[1]-y[1]).pop();
+              if(latest) receive(view,pair,cx,latest[1],latest[0],mirror,latest[3]);
+              if(confirmed.length===records.length && delay>=2500) break;
+            }
+          } else {
+            const [when,path]=edits[edits.length-1];
+            if(valid() && sequence===batch) receive(view,pair,cx,path,when,null);
+          }
         } catch { /* A transient filesystem event must not stop the watcher. */ }
       });
     }
@@ -97,4 +114,11 @@ export function waiting(s) {
     .child(icon("bot",28,t.accent))
     .child(div().font_medium().text_color(t.foreground).child(s.on?"此远程终端暂不支持跟随":"等待 Agent 修改文件"))
     .child(div().text_size(12).child(s.on?"可在「远程」中浏览":"检测到写入后会在这里预览"));
+}
+
+export async function permittedFollow(s,path) {
+  if(s.remote) return true; // confirm already checked the full remote path.
+  const result=await exec("/usr/bin/python3",["-I","-B",appHome()+"/mods/studio/edits.py",
+    s.root,"0",path,"verify"],{timeout:4000});
+  return result.code===0 && result.stdout.trim()==="true";
 }

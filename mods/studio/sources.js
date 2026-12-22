@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings, theme } from "herdr";
+import { discover } from "./mirror.js";
 import { icon } from "./ui.js";
 
 export const tabHeight=44;
@@ -9,7 +10,7 @@ export function sources(view) {
   const pair=view.pair,t=theme();
   const items=[
     ["mine","folder","本地",pair.mine.on?"原生远程会话仅提供远程文件":"浏览本机文件和镜像缓存",!pair.mine.on],
-    ["remote","globe","远程",pair.remote?"浏览远程目录":pair.mine.discovering?"正在识别镜像":"当前工作区未绑定 Ferret 镜像",!!pair.remote],
+    ["remote","globe","远程",pair.remote?"浏览远程目录":pair.mine.discovering?"正在识别镜像":pair.mine.detectError||"点击重新识别 Ferret 镜像",!!pair.remote || !!pair.mine.detectError],
     ["agent","bot","编辑",pair.pending?.file||pair.agent.path||"跟随 Agent 修改的文件",true]
   ];
   const active=items.findIndex(item=>item[0]===pair.active);
@@ -47,7 +48,8 @@ export function sources(view) {
       pair.slide=null;
       if(view.pair===pair && items[i][4]) {
         pair.auto=false;
-        if(i!==active) view.showTab(items[i][0],cx);
+        if(i===1 && !pair.remote) discover(view,pair,cx);
+        else if(i!==active) view.showTab(items[i][0],cx);
       }
       cx.notify();
     })

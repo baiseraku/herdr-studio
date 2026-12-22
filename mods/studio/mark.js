@@ -10,11 +10,16 @@ function target() {
 export function annotate(view,cx) {
   if(view.marking) return;
   const s=view.s, path=s.path, to=target();
+  const page=s.page;
+  if(s.data?.file && s.renderedPage!==page) return;
+  const version=()=>[s.data?.file,s.snapshot,s.revision,s.data?.text,s.raw,s.diff,s.interactive];
+  const before=version();
   if(!to) return notify({title:"请先选择目标终端",level:"warning"});
   const root=appHome(), id=String(Date.now())+String(Math.random()).slice(2);
   const temporary=root+"/data/mark-"+id+".png";
   const title="标注 · "+nameOf(path)+(s.data?.count>1?" · 第 "+s.page+" 页":"")+" → "+focused().terminal;
-  const current=()=>!view.closed && view.s===s && s.path===path && target()===to;
+  const current=()=>!view.closed && !view.recovery?.draft && !s.error && view.s===s && s.path===path && !s.browse && !s.draft && s.page===page &&
+    (!s.data?.file || s.renderedPage===page) && version().every((v,i)=>v===before[i]) && target()===to;
   view.marking=true;
   cx.notify();
   cx.spawn(async cx=>{

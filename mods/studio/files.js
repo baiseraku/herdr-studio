@@ -23,7 +23,7 @@ function enter(view,path,dir,cx) {
   const s=view.s;
   view.filter.set_value("");
   if(dir) {
-    s.dir=path;s.entries=null;s.listError=null;
+    s.dir=path;s.entries=null;s.limit=500;s.listError=null;
     view.watch(cx);view.list(cx);
   } else view.open(path,cx);
   cx.notify();
@@ -42,6 +42,7 @@ export function files(view) {
   const entries=(s.entries||[]).filter(e=>e.slice(1).toLowerCase().includes(query))
     .map(e=>({path:s.dir.replace(/\/$/,"")+"/"+e.slice(1),dir:e[0]==="d"}));
   view.match=entries[0];
+  const count=s.limit||500;
   const here=!s.remote && !s.on && s.dir?.startsWith(home()+"/")?"~"+s.dir.slice(home().length):s.dir;
   const heading=text=>div().px(10).py(8).text_size(12).font_medium().text_color(t.muted).child(text);
   const result=s.listError || (!s.entries?"正在读取…"
@@ -61,7 +62,9 @@ export function files(view) {
     .child(v_flex().id("files"+s.dir+query).flex_1().min_h(0).overflow_y_scrollbar().py(9)
       .when(!query && s.recent.length>0,x=>x.child(heading("最近打开")).children(s.recent.map(p=>item(p,false,true))))
       .child(heading(result))
-      .children(entries.map(e=>item(e.path,e.dir))));
+      .children(entries.slice(0,count).map(e=>item(e.path,e.dir)))
+      .when(entries.length>count,x=>x.child(action("load-more","","显示更多 · "+count+"/"+entries.length,
+        "再显示 500 项",()=>s.limit=count+500))));
 }
 
 export function toolbar(view) {
@@ -69,7 +72,7 @@ export function toolbar(view) {
   if(editable(s)) controls.push(action("edit-text","pencil",wide?"编辑":"",s.remote?"编辑远端文件 ⌘E":"编辑本地文件 ⌘E",cx=>beginEdit(view,cx)));
   if(s.editor && !s.diff && !s.error && !live(s) && (!rich.test(s.path) || s.raw) && s.data?.text!==undefined)
     controls.push(action("send-source","send","","发送选区和行号到 Agent",cx=>sendSelection(view,s.editor,cx)));
-  if(!s.error && (live(s) || s.data)) controls.push(action("annotate","scan",wide && !editable(s)?(view.marking?"标注中":"标注"):"",
+  if(!s.error && (!s.data?.file || s.renderedPage===s.page) && (live(s) || s.data)) controls.push(action("annotate","scan",wide && !editable(s)?(view.marking?"标注中":"标注"):"",
     "标注后粘贴到当前终端输入框",cx=>annotate(view,cx),!!view.marking));
   if(!s.diff && (rich.test(s.path) || (/\.(csv|tsv)$/i.test(s.path) && !s.on)))
     controls.push(action("raw",s.raw?"eye":"code",wide?(s.raw?"预览":"源码"):"",s.raw?"查看渲染效果":"查看源码",cx=>{

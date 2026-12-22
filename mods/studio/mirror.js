@@ -1,24 +1,38 @@
+import { request } from "./transport.js";
 import { follow } from "./follow.js";
-import { appHome, exec, readTextFile, writeTextFile, layout, window as host } from "herdr";
-
-async function request(op,s,path="",directory="") {
-  const args=["-I","-B",appHome()+"/mods/studio/mirror.py",op,s.localRoot,path,s.mirror?.id||"",s.mirror?.binding||"",directory];
-  const result=await exec("/usr/bin/python3",args,{timeout:op==="detect"?3500:op==="save"?280000:45000});
-  if(result.code!==0) throw Error("无法调用 Ferret 远程预览");
-  const data=JSON.parse(result.stdout);
-  if(data.error) throw Error(data.error);
-  return data;
-}
+import { exec, readTextFile, writeTextFile, layout, window as host } from "herdr";
 
 export function discover(view,pair,cx) {
   const s=pair.mine;
   s.localRoot=s.root;
-  if(s.on || !s.root) return;
+  if(s.on || !s.root || s.discovering || pair.retired) return;
   s.discovering=true;
   cx.spawn(async cx=>{
     try {
       const info=await request("detect",s);
-      if(!info.id) return;
+      if(pair.retired || view.closed) return;
+      s.detectError=null;
+      if(!info.id && !s.mirror) return;
+      if(pair.remote?.draft || s.mirror?.binding===info.binding) return;
+      if(pair.remote) {
+        const old=pair.remote;
+        old.retired=true;
+        old.serial=(old.serial||0)+1;
+        old.listId=(old.listId||0)+1;
+        old.editor?.release();
+        old.scroll?.release();
+        pair.remote=null;
+        pair.pending=null;
+        s.mirror=null;
+        if(pair.active==="remote") {
+          if(view.pair===pair) view.showTab("mine",cx);
+          else pair.active="mine";
+        }
+        if(!info.id) {
+          if(view.pair===pair) follow(view,pair,cx);
+          return;
+        }
+      }
       s.mirror=info;
       pair.remote={root:info.root,dir:info.dir,localRoot:s.localRoot,on:null,mirror:info,
         remote:true,recent:[],browse:true};
@@ -27,7 +41,7 @@ export function discover(view,pair,cx) {
         if(view.pair===pair) view.showTab("remote",cx);
         else pair.active="remote";
       }
-    } catch { /* Local workspaces remain usable without Ferret. */ }
+    } catch(e) { s.detectError=e.message || "镜像识别失败"; }
     finally {s.discovering=false;cx.notify();}
   });
 }
@@ -54,7 +68,7 @@ export async function mirrorFile(s,serial,mode) {
   s.loading=true;
   try {
     if(mode==="render" && s.snapshot) return s.snapshot;
-    const data=await request(mode==="refresh"?"refresh":"get",s,s.path);
+    const data=await request(s.agent?"follow":mode==="refresh"?"refresh":"get",s,s.path);
     if(s.serial!==serial) return null;
     if(mode==="poll" && s.snapshot===data.file && !s.error) return null;
     s.snapshot=data.file;

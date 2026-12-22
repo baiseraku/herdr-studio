@@ -9,7 +9,7 @@ import { nameOf, createEditor } from "./preview.js";
 const markdown=p=>/\.(md|markdown)$/i.test(p);
 const warn=title=>notify({title,level:"warning"});
 export function editable(s) {
-  return !s.on && (!s.remote || !!s.mirror?.writable) && !s.agent && !s.browse && !s.error && !s.diff &&
+  return !(s.interactive && !s.raw) && !s.on && (!s.remote || !!s.mirror?.writable) && !s.agent && !s.browse && !s.error && !s.diff &&
     s.data?.text!==undefined && !s.data.cut && !s.draft;
 }
 
@@ -54,7 +54,7 @@ export function beginEdit(view,cx) {
 // A watcher may finish while a save is in flight. Only the newest read can change the draft.
 export function checkDisk(s,cx,force=true) {
   const d=s.draft;
-  if(!d || d.saving || (!force && d.checking)) return;
+  if(s.retired || !d || d.saving || (!force && d.checking)) return;
   d.checking=true;
   const serial=++s.serial;
   cx.spawn(async cx=>{
@@ -103,6 +103,7 @@ function save(s,cx,replace=false) {
     try {
       if(s.remote) await saveRemote(s,text,expected);
       else await writeTextFile(s.path,text,expected);
+      if(s.draft!==d) return;
       d.original=text;
       d.baseline=snapshot;
       d.conflict=null;
@@ -127,6 +128,7 @@ function finish(view,cx) {
   s.draft=null;
   (d.source||d.code).release();
   d.input?.release();
+  d.probe?.release();
   s.editor?.release();
   s.editor=null;
   s.data=null;
@@ -171,7 +173,7 @@ export function editPanel(view) {
     .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(s.path).child(nameOf(s.path)))
     .when(d.dirty,x=>x.child(div().size(6).rounded_full().bg(t.blocked)))
     .when(markdown(s.path),x=>x.child(action("split-md","eye",wide?"预览":"","实时预览 Markdown",cx=>toggleSplit(d,cx),d.split)))
-    .child(action("send-text","send",wide?"发送选区":"","将选区和行号粘贴到 Agent 输入框",cx=>sendSelection(view,d.code,cx)))
+    .when(!view.recovered,x=>x.child(action("send-text","send",wide?"发送选区":"","将选区和行号粘贴到 Agent 输入框",cx=>sendSelection(view,d.code,cx))))
     .when(!d.conflict,x=>x.child(action("save-text","",s.remote && wide?"保存到远端":"保存","保存 ⌘S",cx=>save(s,cx),d.dirty)));
   const box=v_flex().flex_1().min_h(0).child(buttons);
   if(d.confirm) {

@@ -48,6 +48,16 @@ function detail(card) {
   return lines.join("\n");
 }
 
+function validCards(value) {
+  const record=x=>x && typeof x==="object" && !Array.isArray(x);
+  const scalar=x=>x==null || ["number","string","boolean"].includes(typeof x);
+  if(!Array.isArray(value)) return [];
+  return value.filter(c=>record(c) && providers.includes(c.id) &&
+    [c.sampledAt,c.plan,c.errorCode].every(scalar) &&
+    [c.windows,c.balances].every(rows=>rows==null || (Array.isArray(rows) &&
+      rows.every(row=>record(row) && Object.values(row).every(scalar)))));
+}
+
 async function readCards() {
   const sock=home()+"/Library/Application Support/Ferret/quota/read.sock";
   const commands=[
@@ -59,8 +69,9 @@ async function readCards() {
       const result=await exec(program,args,{timeout:3500});
       if(result.code!==0) continue;
       const data=JSON.parse(result.stdout);
-      if(data.version===1 && Array.isArray(data.cards) && data.cards.length)
-        return {cards:data.cards,offline:program.endsWith("python3")};
+      const cards=validCards(data?.cards);
+      if(data?.version===1 && cards.length)
+        return {cards,offline:program.endsWith("python3")};
     } catch { /* Ferret may be restarting. Try its offline reader. */ }
   }
   return {cards:[],offline:true};

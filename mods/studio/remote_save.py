@@ -54,7 +54,9 @@ def save(ws, rel, key, original, modified, binding, ops):
     if actual != original:
         return {"error": "远端文件已变化，未覆盖"}
     binding.append_audit(ws.mirror_dir, "studio_save", {"path": rel})
-    result = ops.push_blob(ws, rel, modified, info)
-    if result.get("cacheConsistent") is False:
-        return {"error": "保存期间远端再次变化，请核对版本"}
-    return {"saved": True}
+    helper = Path(__file__).with_name("commit_text.py").read_text()
+    args = {"root": ws.remote_path, "relative": rel,
+            "sha256": hashlib.sha256(original).hexdigest()}
+    result = ops.ssh_pool.run_remote_python(ws.probe_host, helper, "studio_save", args,
+                                             stdin_bytes=modified, timeout=120, retryable=False)
+    return json.loads(result)

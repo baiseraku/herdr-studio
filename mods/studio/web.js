@@ -2,7 +2,7 @@ import { moving } from "./motion.js";
 import { appHome, exec, layout, settings, shared, readTextFile, writeTextFile, window as host } from "herdr";
 
 export const html=path=>/\.html?$/i.test(path||"");
-export const live=s=>s && !s.on && (!s.remote || (s.snapshot && !s.error)) && !s.browse && !s.raw && s.interactive && html(s.path);
+export const live=s=>s && !s.draft && !s.on && (!s.remote || (s.snapshot && !s.error)) && !s.browse && !s.raw && s.interactive && html(s.path);
 
 export function slot(view,id,size=view.webSize) {
   const root=layout()?.children||[];
@@ -16,11 +16,12 @@ export function slot(view,id,size=view.webSize) {
   const side=sidebar?.hidden?0:(shared("studio.sideWidth")||sidebar?.size?.px*zoom)
     +((area?.gap||0)+(area?.divider?.width||0))*zoom;
   const x=Math.round(side+(left+inset)*zoom);
-  const y=Math.round(size.top+(top+inset)*zoom);
+  const y=Math.round(size.top+(top+inset+(view.extraTop||0))*zoom);
   const viewport=window.viewport_size();
   return {
     id,capture:view.capture||null,path:view.s.remote?view.s.snapshot:view.s.path,revision:view.s.revision||0,
     x,y,width:size.width,height:size.height,
+    hostX:window.bounds().x,hostY:window.bounds().y,
     viewportWidth:viewport.width,viewportHeight:viewport.height,
     visible:!moving && !!preview && !preview.hidden && host()?.visible!==false && shared("layout")==="studio"
   };
@@ -28,15 +29,16 @@ export function slot(view,id,size=view.webSize) {
 
 // One writer per preview. The expiring lease also closes the panel on host crashes.
 export function syncWeb(view,cx) {
-  if(view.webLoop || !live(view.s) || !view.webSize) return;
+  const mounted=()=>!view.closed && view.width>=210 && !view.recovery?.draft && live(view.s) && view.webSize;
+  if(view.webLoop || !mounted()) return;
   view.webLoop=true;
   const id=String(Date.now())+"-"+String(Math.random()).slice(2);
-  const path=appHome()+"/data/studio-web.json";
+  const path=appHome()+"/data/studio-web-"+id+".json";
   cx.spawn(async cx=>{
     let previous, lastWrite=0, started=false;
     try {
       previous=await readTextFile(path);
-      while(!view.closed && live(view.s)) {
+      while(mounted()) {
         const json=JSON.stringify(slot(view,id));
         if(json!==previous || Date.now()-lastWrite>2000) {
           await writeTextFile(path,json,previous);
@@ -68,7 +70,7 @@ export function syncWeb(view,cx) {
     } finally {
       view.webID=null;
       view.webLoop=false;
-      if(started) await writeTextFile(path,"{}",previous).catch(()=>{});
+      if(started) await exec("/bin/rm",["-f",path]).catch(()=>{});
       if(!view.closed) cx.notify();
     }
   });
