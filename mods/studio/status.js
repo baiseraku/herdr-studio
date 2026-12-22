@@ -1,0 +1,129 @@
+import { icon } from "./ui.js";
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { checking, exec, home, openOverlay, shared, terminals, theme, window as host } from "herdr";
+
+const providers = ["codex", "agy", "minimax", "deepseek"];
+const names = {codex:"Codex", agy:"Antigravity", minimax:"MiniMax", deepseek:"DeepSeek"};
+const units = {CNY:"¥", USD:"$"};
+const percent = value => Number.isFinite(value) ? Math.round(value*10)/10+"%" : "—";
+const fresh = card => card?.status==="fresh" && card.expired===false;
+
+function stamp(utc) {
+  if(!utc) return "未知";
+  const d=new Date(utc);
+  const pad=n=>String(n).padStart(2,"0");
+  return [d.getMonth()+1,d.getDate()].map(pad).join("/")+" "+[d.getHours(),d.getMinutes()].map(pad).join(":");
+}
+
+function summary(card) {
+  const windows=card.windows||[];
+  const balances=(card.balances||[]).filter(b=>b.total!=null)
+    .map(b=>(units[b.currency]||b.currency+" ")+b.total);
+  if(balances.length) return balances.join(" · ");
+  if(card.id==="agy") {
+    const pairs=["gemini","claude-gpt"].map(group=>{
+      const rows=windows.filter(w=>w.groupId===group);
+      if(!rows.length) return null;
+      const groupName=group==="gemini"?"Gemini":"Claude/GPT";
+      const value=k=>percent(rows.find(w=>w.kind===k || w.id===k)?.remainingPercent);
+      return groupName+"  5h "+value("5h")+"  周 "+value("weekly");
+    }).filter(Boolean);
+    if(pairs.length) return pairs.join("   ·   ");
+  }
+  return windows.map(w=>{
+    const label=w.kind==="weekly"?"周":w.kind==="5h"?"5h":w.label||"";
+    return label+" "+percent(w.remainingPercent);
+  }).join("  ")||"—";
+}
+
+function detail(card) {
+  const lines=[names[card.id]+" · "+(card.plan||"额度"),(fresh(card)?"有效":"缓存过期或不可用")+" · 采样 "+stamp(card.sampledAt)];
+  for(const b of card.balances||[]) lines.push(b.currency+"  "+(b.total??"—"));
+  for(const w of card.windows||[]) {
+    const label=[w.groupLabel,w.label||w.id].filter(Boolean).join(" ");
+    lines.push(label+"  剩余 "+percent(w.remainingPercent)+(w.resetsAt?"  ·  "+stamp(w.resetsAt)+" 重置":""));
+  }
+  if(card.errorCode) lines.push(card.errorCode);
+  return lines.join("\n");
+}
+
+async function readCards() {
+  const sock=home()+"/Library/Application Support/Ferret/quota/read.sock";
+  const commands=[
+    ["/usr/bin/curl",["-q","-fsS","--noproxy","*","--max-time","2","--unix-socket",sock,"http://localhost/v1/quotas"]],
+    ["/usr/bin/python3",["-I","-B","/Applications/Ferret.app/Contents/Resources/quota/reader.py"]]
+  ];
+  for(const [program,args] of commands) {
+    try {
+      const result=await exec(program,args,{timeout:3500});
+      if(result.code!==0) continue;
+      const data=JSON.parse(result.stdout);
+      if(data.version===1 && Array.isArray(data.cards) && data.cards.length)
+        return {cards:data.cards,offline:program.endsWith("python3")};
+    } catch { /* Ferret may be restarting. Try its offline reader. */ }
+  }
+  return {cards:[],offline:true};
+}
+
+function refresh(view,cx) {
+  if(view.busy) return;
+  view.busy=true;
+  cx.notify();
+  cx.spawn(async cx=>{
+    try { view.quota=await readCards(); }
+    finally { view.busy=false;cx.notify(); }
+  });
+}
+export function startStatus(view,cx) {
+  if(checking()) return;
+  refresh(view,cx);
+  cx.timer.every(30000,cx=>{if(host()?.visible!==false) refresh(view,cx);});
+}
+
+function control(mod,label,state,color,tip) {
+  const t=theme();
+  return h_flex().id(mod).flex_none().items_center().gap(6).px(8).h(25).rounded(5)
+    .cursor_pointer().hover(x=>x.bg(t.hover)).tooltip(tip)
+    .on_click(()=>openOverlay({mod,kind:"popup",at:"pointer",width:244,height:mod==="task-awake"?150:180}))
+    .child(icon(mod==="task-awake"?"moon":"globe",15,color))
+    .child(div().child(label))
+    .child(div().font_medium().text_color(color===t.dim?t.muted:color).child(state));
+}
+
+export function status(view) {
+  const t=theme(),small=(view.barWidth||1320)<1230;
+  const jobs=terminals().filter(j=>j.state==="live" && !j.address.includes("/") && !j.reason);
+  const relay=jobs.find(j=>j.name==="aliyun-relay-service")?.labels;
+  const watcher=jobs.find(j=>j.name==="herdr-task-awake")?.labels;
+  const state=relay?.["herdr-relay-state"] || (relay?"connecting":shared("aliyun-relay.enabled")===false?"off":"missing");
+  const remote={online:"在线",connecting:"连接中",off:"关闭",missing:"未运行",error:"异常"}[state]||"未知";
+  const task=watcher?.["herdr-awake"], tunnel=relay?.["herdr-relay-awake"]==="1";
+  const holding=task==="holding";
+  const awake=holding && tunnel?"远程＋任务":holding?"任务生效":tunnel?"已开启":task==="waiting"?"待机":watcher?"启动中":"未运行";
+  const cards=view.quota?.cards||[];
+  const stale=cards.filter(c=>!fresh(c)).length;
+  const oldest=cards.map(c=>c.sampledAt).filter(Boolean).sort()[0];
+  const loading=view.busy || !view.quota;
+  const failed=!cards.length || cards.some(c=>["error","unavailable"].includes(c.status));
+  const color=loading?t.muted:failed?t.ansi1:stale||view.quota.offline?t.blocked:t.done;
+  const note=loading?"正在读取额度":failed?"额度读取失败或不可用":view.quota.offline?"离线缓存":
+    stale===cards.length?"额度已过期":stale?"部分额度过期":"额度有效";
+  const tip=note+(oldest?" · 最早采样 "+stamp(oldest):"")+"\n点击重新读取 Ferret 快照";
+  return h_flex().id("studio-status").size_full().min_w(0).items_center().px(8)
+    .text_size(12).text_color(t.foreground)
+    .on_size_change((size,cx)=>{view.barWidth=size.width;cx.notify();})
+    .child(control("aliyun-relay","远程",remote,state==="online"?t.done:state==="error"?t.blocked:t.dim,
+      "Herdr 远程隧道 · "+remote+"\n点击管理隧道"))
+    .child(control("task-awake","防休眠",awake,holding||tunnel?t.done:t.dim,
+      "远程防休眠 · "+(tunnel?"生效":"未生效")+"\n任务防休眠 · "+(holding?"生效":task==="waiting"?"等待任务":"未运行")+"\n点击管理任务防休眠"))
+    .child(div().w(1).h(15).mx(7).bg(t.border))
+    .child(h_flex().id("quota-strip").flex_1().min_w(0).items_center().overflow_x_scroll().gap(small?14:20)
+      .child(h_flex().id("quota-refresh").items_center().gap(5).rounded(6).h(24).px(6).flex_none().hover(x=>x.bg(t.hover)).text_color(color)
+        .cursor_pointer().tooltip(tip).accessibility_label("刷新额度 · "+note)
+        .on_click((_,cx)=>refresh(view,cx)).child(icon("refresh-cw",13)).child("刷新"))
+      .children(providers.map(id=>cards.find(c=>c.id===id)).filter(Boolean).map(c=>
+        h_flex().id("quota-"+c.id).flex_none().gap(6).items_center().tooltip(detail(c))
+          .child(div().font_semibold().child((small && c.id==="agy"?"AGY":names[c.id])+(stale<cards.length && !fresh(c)?"*":"")))
+          .child(div().text_color(fresh(c)?t.foreground:t.muted).child(summary(c))))));
+}

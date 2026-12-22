@@ -1,0 +1,318 @@
+import { beginEdit, editable, editKey, editPanel, checkDisk } from "./edit.js";
+import { sources, tabHeight } from "./sources.js";
+import { createPair, follow, trackWork, waiting } from "./follow.js";
+import { recenter, zoomTo } from "./pan.js";
+import { discover, listMirror, mirrorFile, pollMirror, localFile } from "./mirror.js";
+import { startMotion, transition, moving } from "./motion.js";
+import { startStatus, status } from "./status.js";
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { spaces, focused, panes, home, theme, settings, exec, watchFolder, shared, setShared, checking, run, notify } from "herdr";
+import { files, initFilter, toolbar } from "./files.js";
+import { action } from "./ui.js";
+import { sidebar, brand, terminalHeader } from "./side.js";
+import { html, live, syncWeb } from "./web.js";
+import { props } from "herdr";
+import { prepareEditor, read, display, rich } from "./preview.js";
+
+const ignore=/(^|\/)(\.|node_modules\/|dist\/|build\/|target\/|log\/|vendor\/|__pycache__\/)|(?:secret|credential|token|password|auth)\w*\.json$/i;
+const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
+
+
+export default class Studio extends View {
+  init(_,cx) {
+    if(props()?.part==="preview") {initFilter(this);this.editFocus=cx.focus_handle();}
+    if(props()?.part==="status") {startStatus(this,cx);startMotion(this,cx);}
+  }
+  sessions=new Map();
+  width=450;
+  showTab(key,cx) {
+    const pair=this.pair;
+    if(!pair[key]) return;
+    if(this.s) {
+      this.s.drag=null;
+      this.s.query=this.filter.value();
+    }
+    pair.active=key;
+    const s=this.s=pair[key];
+    if(this.filter.value()!==(s.query||"")) this.filter.set_value(s.query||"");
+    const pending=key==="agent" && !s.pin && pair.pending;
+    if(pending) {
+      pair.pending=null;
+      const {file,mirror}=pending;
+      s.remote=!!mirror;
+      s.mirror=mirror;
+      s.root=mirror?.root||pair.root;
+      if(file!==s.path) this.open(file,cx,false);
+      else {
+        this.watch(cx);
+        this.load(cx,"select");
+      }
+    } else if(s.agent && !s.path) {
+      this.generation=(this.generation||0)+1;
+      this.pending?.cancel();
+      this.watching=null;
+    } else {
+      this.watch(cx);
+      if(s.browse) this.list(cx);
+      else this.load(cx,"select");
+    }
+    cx.notify();
+  }
+  chooseMine(cx) {
+    this.pair.auto=false;
+    if(this.pair.active!=="mine") this.showTab("mine",cx);
+  }
+  select(cx) {
+    const f=focused(), space=spaces().find(x=>x.active);
+    const root=panes().find(p=>p.pane===f?.pane)?.cwd || f?.cwd || space?.folder;
+    const on=space?.machine||null;
+    const key=JSON.stringify([space?.id,f?.tab,f?.terminal,root]);
+    if(this.key!==key) {
+      if(this.pair) {
+        this.s.drag=null;
+        this.pair.slide=null;
+        this.s.query=this.filter.value();
+      }
+      this.key=key;
+      let pair=this.sessions.get(key);
+      if(!pair) {
+        pair=createPair(root,on,f?.terminal);
+        this.sessions.set(key,pair);
+        discover(this,pair,cx);
+      }
+      this.pair=pair;
+      this.s=pair[pair.active];
+      if(this.filter.value()!==(this.s.query||"")) {
+        cx.spawn(async cx=>{
+          await cx.sleep(1);
+          if(pair===this.pair) this.filter.set_value(this.s.query||"");
+        });
+      }
+      if(this.sessions.size>24) {
+        const old=[...this.sessions.keys()].find(k=>k!==key && !this.sessions.get(k).mine.draft && !this.sessions.get(k).remote?.draft);
+        if(old!==undefined) {
+          const retired=this.sessions.get(old);
+          for(const state of [retired.mine,retired.remote,retired.agent].filter(Boolean)) {
+            state.editor?.release();
+            state.scroll?.release();
+          }
+          this.sessions.delete(old);
+        }
+      }
+      follow(this,pair,cx);
+      if(this.s.agent && !this.s.path) {
+        this.generation=(this.generation||0)+1;
+        this.pending?.cancel();
+        this.watching=null;
+      } else {
+        this.watch(cx);
+        if(this.s.browse) this.list(cx);
+        else this.load(cx,"select");
+      }
+    }
+    trackWork(this.pair);
+    const link=shared("studio.open");
+    if(link && (!link.tab || link.tab===f?.tab) && (!link.terminal || link.terminal===f?.terminal)) {
+      if(link.mirror && this.pair.mine.discovering) return;
+      setShared("studio.open",null);
+      const session=this.pair.mine;
+      if(Date.now()-link.at<30000) cx.spawn(async cx=>{
+        await cx.sleep(1);
+        if(session!==this.pair.mine) return;
+        if(!link.mirror) localFile(this,link.path,cx);
+        else if(link.mirror===session.mirror?.id) {
+          if(this.pair.active!=="remote") this.showTab("remote",cx);
+          this.open(link.path,cx);
+        }
+        cx.notify();
+      });
+    }
+  }
+  list(cx) {
+    const s=this.s, dir=s.dir;
+    if(!dir) return;
+    const serial=s.listId=(s.listId||0)+1;
+    cx.spawn(async cx=>{
+      if(s.remote) {
+        await listMirror(s,dir,serial);
+        cx.notify();
+        return;
+      }
+      try {
+        const script='cd "$1" || exit 1; n=0; for p in *; do [ -e "$p" ] || continue; if [ -d "$p" ]; then printf "d%s\\0" "$p"; elif [ -f "$p" ]; then printf "f%s\\0" "$p"; fi; n=$((n+1)); [ "$n" -ge 500 ] && break; done; exit 0';
+        const r=await exec("sh",["-c",script,"studio",dir],{on:s.on});
+        if(r.code!==0) throw Error();
+        if(serial!==s.listId) return;
+        s.entries=r.stdout.split("\0").filter(Boolean).sort();
+        s.listError=null;
+      } catch { if(serial===s.listId) s.listError="无法读取目录"; }
+      cx.notify();
+    });
+  }
+  open(path,cx,manual=true) {
+    if(manual) this.pair.auto=false;
+    const s=this.s;
+    if(s.draft) {
+      notify({title:"请先完成当前文件的编辑",level:"warning"});
+      return;
+    }
+    recenter(s);
+    s.recent=[path,...s.recent.filter(x=>x!==path)].slice(0,8);
+    if(s.path!==path) {
+      s.editor?.release();
+      s.scroll?.release();
+      Object.assign(s,{path,snapshot:null,scroll:ScrollHandle.new(),diff:false,error:null,updated:null,editor:null,data:null,raw:false,page:1,zoom:1});
+    }
+    s.interactive=manual && !s.remote && !s.on && html(path);
+    if(s.interactive) s.raw=false;
+    s.browse=false;
+    this.watch(cx);
+    this.load(cx,"select");
+  }
+  load(cx,mode="render") {
+    const s=this.s;
+    if(!s.path) return;
+    if(s.draft) return checkDisk(s,cx,mode!=="poll");
+    if(s.remote && mode==="refresh") s.error=null;
+    const serial=s.serial=(s.serial||0)+1;
+    if(!s.remote && live(s)) {
+      s.revision=Date.now();
+      s.updated=new Date().toTimeString().slice(0,8);
+      s.error=null;
+      cx.notify();
+      return;
+    }
+    cx.spawn(async cx=>{
+      try {
+        const path=s.remote?await mirrorFile(s,serial,mode):s.path;
+        if(!path || serial!==s.serial) return;
+        if(s.remote) s.error=null;
+        if(live(s)) {
+          s.revision=Date.now();
+          s.updated=new Date().toTimeString().slice(0,8);
+          s.error=null;
+          return;
+        }
+        const data=await read(path,s.on,s.page,s.raw,s.diff);
+        if(serial!==s.serial) return;
+        if(s.editor && data.text!==undefined && s.data?.text!==data.text) s.editor.set_value(data.text);
+        s.data=data;
+        prepareEditor(s);
+        s.page=Math.min(s.page,data.count||1);
+        s.error=null;
+        s.updated=new Date().toTimeString().slice(0,8);
+      } catch(e) {
+        if(serial===s.serial) s.error=String(e).slice(0,120);
+      } finally {
+        if(serial===s.serial) {s.loading=false;cx.notify();}
+      }
+    });
+  }
+  watch(cx) {
+    const s=this.s;
+    const dir=s.browse?s.dir:parent(s.path);
+    const root=s.root && s.root!==home() && s.root!=="/" && (dir===s.root || dir.startsWith(s.root+"/"))?s.root:dir;
+    if(this.watching===s && this.root===root && this.isRemote===!!s.remote) return;
+    this.isRemote=!!s.remote;
+    this.watching=s;
+    this.root=root;
+    this.pending?.cancel();
+    const id=this.generation=(this.generation||0)+1;
+    if(!root) return;
+    if(s.remote) return pollMirror(this,s,id,cx);
+    cx.spawn(async cx=>{
+      let pending;
+      while(id===this.generation) {
+        let paths=[];
+        if(!s.on && root!==home() && root!=="/") {
+          try {
+            this.pending=pending||watchFolder(root);
+            paths=await this.pending;
+            if(id!==this.generation) return;
+            // Arm the next watch before rendering so rapid saves are queued.
+            this.pending=pending=watchFolder(root);
+            pending.catch(()=>{});
+            if(paths.length && paths.every(p=>p!==root && p!==s.path && ignore.test(p.slice(root.length+1)))) continue;
+          } catch { pending=null; await cx.sleep(4000); }
+        } else await cx.sleep(4000);
+        if(id!==this.generation) return;
+        await cx.sleep(180);
+        if(id!==this.generation) return;
+        if(s.browse && (!paths.length || paths.some(p=>p===root || parent(p)===s.dir))) this.list(cx);
+        if(live(s)) {
+          const assets=paths.some(p=>p.startsWith(parent(s.path)+"/") && /\.(css|js|mjs|svg|png|webp|jpe?g|json|woff2?)$/i.test(p) && !ignore.test(p.slice(root.length+1)));
+          if(paths.includes(s.path) || paths.includes(root) || assets || (!paths.length && root!==home() && root!=="/")) this.load(cx);
+          continue;
+        }
+        if(!s.browse && (!paths.length || paths.includes(root) || paths.includes(s.path) || paths.includes(parent(s.path)))) this.load(cx);
+      }
+    });
+  }
+  close() {
+    if(this.s) this.s.drag=null;
+    this.closed=true;
+    this.followPending?.cancel();
+    this.pending?.cancel();
+  }
+  webBody(s) {
+    return div().id("web-slot").flex_1().min_h(0).overflow_hidden()
+      .on_size_change((size,cx)=>{
+        this.webSize={width:size.width,height:size.height,top:(46+tabHeight)*settings().zoom};
+        cx.notify();
+      })
+      .child(div().p(16).text_color(theme().muted).child("正在载入网页…"));
+  }
+  render(cx) {
+    if(props()?.part==="terminal-title") return terminalHeader();
+    if(props()?.part==="status") return status(this).relative().child(transition(this));
+    if(props()?.part==="brand") return brand().on_size_change((size,cx)=>{
+      cx.spawn(async()=>setShared("studio.sideWidth",size.width));
+    });
+    if(props()?.part==="sessions") return sidebar(this);
+    if(checking()) return div();
+    this.select(cx);
+    syncWeb(this,cx);
+    const t=theme(),s=this.s;
+    const body=v_flex().id("studio").size_full().min_h(0).overflow_hidden().text_size(13).text_color(t.foreground)
+      .on_size_change((size,cx)=>{this.width=size.width/settings().zoom;cx.notify();});
+    if(this.width<210) {
+      return body.items_center().justify_center().when(!moving,x=>x.child(
+        action("expand-preview","chevrons-left-right",this.width>108?"展开预览":"","恢复预览宽度",
+          ()=>run("layout.resize",{id:"preview",weight:10}))));
+    }
+    body.child(sources(this)).track_focus(this.editFocus).on_key_down((e,cx)=>editKey(this,e,cx));
+    if(s.draft) return body.child(editPanel(this));
+    if(s.agent && !s.path) return body.child(waiting(s));
+    return body
+      .on_drop((e,cx)=>{if(!s.on && e.paths?.length) localFile(this,e.paths[0],cx);cx.notify();})
+      .when(!s.browse,x=>x.child(toolbar(this)))
+      .child(s.browse?files(this):live(s)?this.webBody(s):
+        v_flex().id("preview-content").flex_1().min_h(0)
+          .when(editable(s),x=>x.on_mouse_down("left",(e,cx)=>{
+            if(e.click_count===2) beginEdit(this,cx);
+            else if(!s.editor || (!s.raw && rich.test(s.path))) this.editFocus.focus();
+          }))
+          .on_size_change((size,cx)=>{
+            this.bodySize={width:size.width,height:size.height,top:(46+tabHeight)*settings().zoom};
+            cx.notify();
+          }).child(display(s,this.width)))
+      .child(h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(12).gap(6).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.browse?
+          (s.remote?(s.listing?"正在连接远程目录…":(s.mirror.writable?"远程 · ":"远程只读 · ")+s.mirror.name):s.on?"远程目录":"可拖入文件"):
+          (s.data?.file && !s.error ? (s.remote?"远程 · ":"")+"双击居中" : (s.remote?(s.loading?"正在读取远程文件":editable(s)?"远程":"远程只读"):live(s)?"网页实时预览":s.pin?"已暂停跟随":s.agent?"跟随编辑":"自动刷新")+" · "+(s.updated||"读取中")+(s.data?.cut?" · 已截断":""))))
+        .when(!s.remote && !s.browse && (s.diff || (s.data?.text!==undefined && !rich.test(s.path))),x=>x
+          .child(action("diff","file-diff",this.width<350?"":s.diff?"返回":"差异","与 Git HEAD 比较",cx=>{
+            s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;this.load(cx);
+          },s.diff)))
+        .when(!s.browse && s.data?.count>1,x=>x
+          .child(action("prev","chevron-left","","上一页",cx=>{s.page=Math.max(1,s.page-1);this.load(cx);}))
+          .child(div().child(s.page+" / "+s.data.count))
+          .child(action("next","chevron-right","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);this.load(cx);})))
+        .when(!s.browse && !!s.data?.file,x=>x
+          .child(action("minus","","−","缩小",()=>zoomTo(s,s.zoom-.25)))
+          .child(action("scale","",Math.round(s.zoom*100)+"%","恢复居中并适应窗口",()=>recenter(s)))
+          .child(action("plus","plus","","放大",()=>zoomTo(s,s.zoom+.25))))
+        .child(action("refresh","refresh-cw",this.width<380?"":"刷新","重新读取",cx=>s.browse?this.list(cx):this.load(cx,"refresh"))));
+  }
+}

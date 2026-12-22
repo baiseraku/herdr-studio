@@ -1,0 +1,142 @@
+import AppKit
+import WebKit
+
+// A borderless companion, positioned relative to Herdr's visible content.
+struct Slot: Decodable {
+    let capture: String?
+    let id: String
+    let path: String
+    let revision: Int
+    let x, y, width, height, viewportWidth, viewportHeight: CGFloat
+    let visible: Bool
+}
+
+final class Panel: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+final class Preview: NSObject, WKNavigationDelegate {
+    let state: URL
+    let token: String
+    let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 480),
+                      styleMask: [.borderless], backing: .buffered, defer: false)
+    let web: WKWebView
+    var last: Slot?
+    var hostID: Int?
+    var scroll = NSPoint.zero
+    var misses = 0
+    var captured: String?
+
+    init(state: URL, token: String) {
+        self.state = state
+        self.token = token
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        web = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        panel.contentView = web
+        panel.isReleasedWhenClosed = false
+        panel.hasShadow = false
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+        web.navigationDelegate = self
+    }
+
+    func locate(_ slot: Slot) -> (Int, NSRect)? {
+        guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first,
+              !host.isHidden, let screen = NSScreen.screens.first,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] else { return nil }
+        for w in windows where w["kCGWindowOwnerPID"] as? Int32 == host.processIdentifier
+                              && w["kCGWindowLayer"] as? Int == 0 {
+            guard let b = w["kCGWindowBounds"] as? [String: CGFloat],
+                  let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
+                  let number = w["kCGWindowNumber"] as? Int,
+                  abs(width-slot.viewportWidth) < 6, abs(height-slot.viewportHeight) < 6 else { continue }
+            return (number, NSRect(x: x+slot.x, y: screen.frame.maxY-y-slot.y-slot.height,
+                                   width: slot.width, height: slot.height))
+        }
+        return nil
+    }
+
+    func tick() {
+        guard let bytes = try? Data(contentsOf: state),
+              let slot = try? JSONDecoder().decode(Slot.self, from: bytes), slot.id == token,
+              let modified = try? state.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              modified.timeIntervalSinceNow > -6 else {
+            panel.orderOut(nil)
+            misses += 1
+            if misses > 3 { exit(0) }
+            return
+        }
+        misses = 0
+        guard slot.visible, let (number, rect) = locate(slot) else {
+            if panel.isVisible { panel.orderOut(nil) }
+            return
+        }
+        if panel.frame != rect { panel.setFrame(rect, display: true) }
+        if !panel.isVisible || hostID != number || !panel.isKeyWindow {
+            panel.order(.above, relativeTo: number)
+            hostID = number
+        }
+        if let id = slot.capture, id != captured, !id.isEmpty, id.allSatisfy({ $0.isNumber }),
+           last?.path == slot.path, last?.revision == slot.revision, !web.isLoading {
+            captured = id
+            let output = state.deletingLastPathComponent().appendingPathComponent("mark-\(id).png")
+            web.takeSnapshot(with: nil) { image, _ in
+                guard let data = image?.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+                else { return }
+                try? png.write(to: output, options: .atomic)
+            }
+        }
+        if last?.path != slot.path || last?.revision != slot.revision {
+            let same = last?.path == slot.path
+            last = slot
+            let url = URL(fileURLWithPath: slot.path).standardizedFileURL
+            guard ["html","htm"].contains(url.pathExtension.lowercased()) else { exit(2) }
+            let load = { [weak self] in
+                guard let self, self.last?.revision == slot.revision else { return }
+                self.web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            }
+            scroll = .zero
+            if same {
+                web.evaluateJavaScript("[scrollX,scrollY]") { [weak self] result, _ in
+                    if let xy = result as? [CGFloat], xy.count == 2 {
+                        self?.scroll = NSPoint(x: xy[0], y: xy[1])
+                    }
+                    load()
+                }
+            } else { load() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if scroll != .zero {
+            webView.evaluateJavaScript("window.scrollTo(\(scroll.x),\(scroll.y))")
+        }
+        if CommandLine.arguments.contains("--verify") {
+            webView.evaluateJavaScript("[document.title, getComputedStyle(document.body).backgroundColor, document.querySelector('canvas')?.width || 0].join('|')") { value, _ in
+                print(value ?? "no result")
+                fflush(stdout)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        if action.targetFrame?.isMainFrame == true {
+            decisionHandler(url.isFileURL ? .allow : .cancel)
+        } else {
+            decisionHandler(["https","http","file","about","data","blob"].contains(url.scheme ?? "") ? .allow : .cancel)
+        }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let preview = Preview(state: URL(fileURLWithPath: CommandLine.arguments[1]), token: CommandLine.arguments[2])
+let timer = Timer(timeInterval: 0.10, repeats: true) { _ in preview.tick() }
+RunLoop.main.add(timer, forMode: .common)
+app.run()

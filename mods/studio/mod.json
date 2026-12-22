@@ -1,0 +1,10 @@
+{
+  "place":"none",
+  "title":"Studio",
+  "link_handlers":[{"kind":"file","pattern":".+"}],
+  "palette":[
+    {"title":"Studio · 三栏工作台","command":"layout.switch","args":{"name":"studio"}},
+    {"title":"Studio · 显示或隐藏预览","command":"studio.preview"},
+    {"title":"Studio · 显示或隐藏工作区","command":"layout.toggle","args":{"id":"sidebar"}}
+  ]
+}
