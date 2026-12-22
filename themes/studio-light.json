@@ -22,9 +22,9 @@
     "#000000"
   ],
   "colors": {
-    "canvas": "#00000000",
-    "chrome": "#edf2fbac",
-    "background": "#ffffff",
+    "canvas": "#f4f7fcf2",
+    "chrome": "#f4f7fcf2",
+    "background": "#ffffff00",
     "surface": "#ffffff",
     "raised": "#ffffff",
     "popover": "#ffffff",

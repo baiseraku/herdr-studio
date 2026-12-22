@@ -1,17 +1,15 @@
 """Select recent project writes from a bounded watcher batch, never file contents."""
 import json
 import os
-import re
 from pathlib import Path, PurePosixPath
 import stat
 import sys
 from datetime import datetime
 
 
-PRIVATE = re.compile(
-    r"(?:^|[._-])(?:auth|credentials?|secrets?|passwords?|passwd|tokens?|api[_-]?key|"
-    r"access[_-]?key|private[_-]?key|cookies?|keychain|id_rsa|id_ed25519|id_ecdsa|env)(?:$|[._-])",
-    re.I)
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_names import PRIVATE
 
 
 def safe_name(path):

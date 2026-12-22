@@ -1,3 +1,5 @@
+import { readDiff } from "./diff.js";
+import { diffView } from "./diff_view.js";
 import { icon } from "./ui.js";
 import { picture } from "./pan.js";
 import { div } from "gpui-kit";
@@ -6,6 +8,7 @@ import { exec, appHome, readTextFile, theme, settings } from "herdr";
 
 export const nameOf = p=>p.split("/").pop();
 export const visual=/\.(png|jpe?g|gif|webp|heic|heif|avif|icns|ico|bmp|tiff?|svg|pdf|docx?|pptx?|xls|pages|key|numbers)$/i;
+export const presentation=/\.pptx?$/i;
 export const table=/\.(csv|tsv|xlsx)$/i;
 export const rich=/\.(md|markdown|html?)$/i;
 const alias={ts:"js",tsx:"js",jsx:"js",py:"python",rs:"rust",sh:"bash",toml:"yaml"};
@@ -14,19 +17,24 @@ async function helper(program,args) {
   if(result.code!==0) throw Error("无法渲染，请用系统预览");
   return result.stdout.trim();
 }
-export async function read(path,on,page,raw,diff) {
-  if(diff) {
-    const cwd=path.slice(0,path.lastIndexOf("/"))||"/";
-    const result=await exec("git",["--no-pager","--literal-pathspecs","diff","--no-ext-diff","--no-textconv","--no-color","HEAD","--",nameOf(path)],{cwd,on});
-    const text=result.code!==0?"当前目录没有可比较的 Git 提交":result.stdout||"与 HEAD 无差异，或文件未跟踪";
-    return {text:text.slice(0,400000),cut:text.length>400000};
-  }
+async function slidePreview(dir,path,on) {
+  const args=["-I","-B",dir+"slides.py",path,on||""];
+  const result=await exec("/usr/bin/python3",args,{timeout:on?260000:105000});
+  if(result.code!==0) throw Error("无法生成演示文稿预览，请刷新重试");
+  const data=JSON.parse(result.stdout);
+  if(!data.file) throw Error(data.error||"无法打开演示文稿");
+  return data.file;
+}
+
+export async function read(path,on,page,raw,diff,currentDeck) {
+  if(diff) return readDiff(path,on);
   const dir=appHome()+"/mods/studio/";
   if(visual.test(path)) {
-    if(on) throw Error("远程图片和文档请先同步到本机");
-    const data=await helper(dir+"render",[path,appHome()+"/data/studio",String(page)]);
+    const deck=presentation.test(path)?currentDeck||await slidePreview(dir,path,on):null;
+    if(on && !deck) throw Error("远程图片和文档请先同步到本机");
+    const data=await helper(dir+"render",[deck||path,appHome()+"/data/studio",String(page)]);
     const [file,count,w,h]=data.split(" ");
-    return {file:"data/studio/"+file,count:+count,ratio:h/w};
+    return {file:"data/studio/"+file,count:+count,ratio:h/w,deck};
   }
   if(!on && table.test(path) && !raw) {
     return {rows:JSON.parse(await helper("/usr/bin/python3",["-I",dir+"table.py",path]))};
@@ -39,8 +47,9 @@ export function display(d,width) {
   const t=theme();
   if(d.error || !d.data) return v_flex().flex_1().items_center().justify_center().gap(12).p(24).text_color(t.muted)
     .child(icon(d.error?"circle-x":"clock",26,d.error?t.blocked:t.muted))
-    .child(div().font_medium().text_color(t.foreground).child(d.error?"预览不可用":"正在读取文件…"))
+    .child(div().font_medium().text_color(t.foreground).child(d.error?"预览不可用":presentation.test(d.path)?"正在生成幻灯片预览…":"正在读取文件…"))
     .when(!!d.error,x=>x.child(div().text_size(12).child(d.error.replace(/^Error: /,""))));
+  if(d.diff) return diffView(d);
   const {file,rows,text}=d.data;
   const scroll=()=>div().id("doc"+d.path).flex_1().min_h(0).overflow_scrollbar().track_scroll(d.scroll).p(16);
   if(file) return picture(d);
@@ -63,6 +72,7 @@ export function display(d,width) {
 }
 
 export function prepareEditor(d) {
+  if(d.diff) return;
   const {text,cut}=d.data;
   if(text===undefined || (!d.raw && rich.test(d.path))) return;
   if(!d.editor) d.editor=createEditor(d,text+(cut?"\n… 已截断":""),true);
@@ -71,7 +81,7 @@ export function prepareEditor(d) {
 export function createEditor(d,value,readonly) {
   const t=theme();
   const ext=d.path.split(".").pop().toLowerCase();
-  return EditorState.new({readonly,language:d.diff?"diff":alias[ext]||ext,
+  return EditorState.new({readonly,language:alias[ext]||ext,
     value,soft_wrap:/\.(md|markdown|txt)$/i.test(d.path),
     syntax:{keyword:t.ansi5,string:t.ansi2,comment:t.dim,function:t.ansi4,type:t.ansi3,number:t.ansi1,constant:t.ansi6}});
 }

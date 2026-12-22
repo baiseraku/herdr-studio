@@ -1,3 +1,4 @@
+import { remoteFile, writable, saveAs, pickImports } from "./transfer.js";
 import { beginEdit, editable, sendSelection } from "./edit.js";
 import { annotate } from "./mark.js";
 import { localFile } from "./mirror.js";
@@ -37,6 +38,8 @@ export function files(view) {
       .on_click((_,cx)=>enter(view,path,dir,cx))
       .child(icon(fileGlyph(path,dir),17,t.muted))
       .child(div().truncate().flex_1().when(dir,x=>x.font_medium()).child(nameOf(path)||"/"))
+      .when(!dir && remoteFile(s),x=>x.child(action("download-"+(recent?"recent-":"")+path,
+        "arrow-down","","另存到本地",cx=>saveAs(view,path,cx))))
       .when(dir,x=>x.child(icon("chevron-right",14,t.muted)));
   };
   const entries=(s.entries||[]).filter(e=>e.slice(1).toLowerCase().includes(query))
@@ -54,6 +57,9 @@ export function files(view) {
       .child(div().id("location").flex_1().truncate().text_size(12).text_color(t.muted)
         .tooltip(s.dir||"请选择工作区").child(here||"请选择工作区"))
       .when(!!s.root && s.dir!==s.root,x=>x.child(action("root","folder","","返回工作目录",cx=>enter(view,s.root,true,cx))))
+      .when(writable(s) && !!s.dir,x=>x.child(action("import-files",remoteFile(s)?"arrow-up":"copy",
+        view.width<380?"":remoteFile(s)?"上传":"导入",remoteFile(s)?"选择本地文件上传到当前目录":"复制本地文件到当前目录",
+        cx=>pickImports(view,cx))))
       .when(!s.on && !s.remote,x=>x.child(openButton(view,s))))
     .child(h_flex().h(34).flex_none().rounded(8).bg(t.chrome).border_1().border_color(t.border).gap(8).px(9).items_center()
       .child(icon("search",15,t.muted))
@@ -83,7 +89,7 @@ export function toolbar(view) {
       s.pin=!s.pin;
       if(!s.pin && view.pair.pending) view.showTab("agent",cx);
     },s.pin));
-  if(!s.on && (!s.remote || s.snapshot) && html(s.path) && !s.raw) controls.push(action("interactive",s.interactive?"circle-pause":"play",
+  if(!s.diff && !s.on && (!s.remote || s.snapshot) && html(s.path) && !s.raw) controls.push(action("interactive",s.interactive?"circle-pause":"play",
     wide?(s.interactive?"静态":"运行"):"",s.interactive?"切换到静态正文":"使用 WebKit 运行此页面的脚本",cx=>{
       s.interactive=!s.interactive;view.load(cx);
     },!s.interactive));
@@ -104,7 +110,7 @@ export function toolbar(view) {
 }
 
 function openButton(view,s) {
-  return action("open",s.browse?"":"folder",s.browse?"打开文件":"","从本机选择文件",cx=>cx.spawn(async cx=>{
+  return action("open",s.browse && view.width>=380?"":"folder",s.browse && view.width>=380?"打开文件":"","从本机选择文件",cx=>cx.spawn(async cx=>{
     view.pair.auto=false;
     const paths=await pickFiles();
     if(paths?.length && view.s===s) localFile(view,paths[0],cx);

@@ -1,3 +1,12 @@
+import { popupFrame } from "./popup.js";
+import { initBranches, branchMenu } from "./branches.js";
+import { syncMirrorGit, watchGit } from "./branch_status.js";
+import { watchSpaces, workspaceFolder } from "./workspaces.js";
+import { controls } from "./controls.js";
+import { initControls } from "./services.js";
+import { remoteFile, saveAs, stageDrop, transferBar } from "./transfer.js";
+import { watchCard } from "./focus.js";
+import { initLaunch, launchMenu } from "./launch.js";
 import { retire, prune, draftBar } from "./sessions.js";
 import { beginEdit, editable, editKey, editPanel, checkDisk } from "./edit.js";
 import { sources, tabHeight } from "./sources.js";
@@ -14,7 +23,7 @@ import { action } from "./ui.js";
 import { sidebar, brand, terminalHeader } from "./side.js";
 import { html, live, syncWeb } from "./web.js";
 import { props } from "herdr";
-import { prepareEditor, read, display, rich } from "./preview.js";
+import { prepareEditor, read, display, rich, presentation } from "./preview.js";
 
 const ignore=/(^|\/)(\.|node_modules\/|dist\/|build\/|target\/|log\/|vendor\/|__pycache__\/)|(?:secret|credential|token|password|auth)\w*\.json$/i;
 const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
@@ -22,12 +31,16 @@ const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
 
 export default class Studio extends View {
   init(_,cx) {
+    if(props()?.part==="branches") return initBranches(this,props(),cx);
+    if(props()?.part==="controls") return initControls(this,props(),cx);
+    if(props()?.part==="launch") return initLaunch(this,props(),cx);
     if(props()?.part==="preview") {initFilter(this);this.editFocus=cx.focus_handle();}
     if(props()?.part==="status") {startStatus(this,cx);startMotion(this,cx);}
   }
   sessions=new Map();
   width=450;
   showTab(key,cx) {
+    this.drop=null;
     const pair=this.pair;
     if(!pair[key]) return;
     if(this.s) {
@@ -66,7 +79,8 @@ export default class Studio extends View {
   }
   select(cx) {
     const f=focused(), space=spaces().find(x=>x.active);
-    const root=panes().find(p=>p.pane===f?.pane)?.cwd || f?.cwd || space?.folder;
+    const all=panes(),pane=all.find(p=>p.pane===f?.pane);
+    const root=pane?.cwd || f?.cwd || (space && workspaceFolder(space,all));
     const on=space?.machine||null;
     const session=JSON.stringify([space?.id,f?.tab,f?.terminal,on]);
     const pinned=[...this.sessions.entries()].find(([,p])=>p.session===session &&
@@ -109,6 +123,7 @@ export default class Studio extends View {
       }
     }
     trackWork(this.pair);
+    if(this.s.remote) syncMirrorGit(this,cx);
     const link=shared("studio.open");
     if(link && (!link.tab || link.tab===f?.tab) && (!link.terminal || link.terminal===f?.terminal)) {
       if(link.mirror && this.pair.mine.discovering) return;
@@ -148,6 +163,7 @@ export default class Studio extends View {
     });
   }
   open(path,cx,manual=true) {
+    this.drop=null;
     if(manual) this.pair.auto=false;
     const s=this.s;
     if(s.draft) {
@@ -162,7 +178,7 @@ export default class Studio extends View {
       Object.assign(s,{path,snapshot:null,scroll:ScrollHandle.new(),diff:false,error:null,updated:null,editor:null,data:null,raw:false,page:1,zoom:1});
     }
     s.interactive=manual && !s.remote && !s.on && html(path);
-    if(s.interactive) s.raw=false;
+    if(s.interactive && !s.diff) s.raw=false;
     s.browse=false;
     this.watch(cx);
     this.load(cx,"select");
@@ -198,8 +214,9 @@ export default class Studio extends View {
           return;
         }
         const page=s.page;
-        const data=await read(path,s.on,page,s.raw,s.diff);
+        const data=await read(path,s.on,page,s.raw,s.diff,mode==="page"?s.data?.deck:null);
         if(serial!==s.serial) return;
+        if(s.diff && s.editor && data.notice) {s.editor.release();s.editor=null;}
         if(s.editor && data.text!==undefined && s.data?.text!==data.text) s.editor.set_value(data.text);
         s.data=data;
         prepareEditor(s);
@@ -238,6 +255,7 @@ export default class Studio extends View {
             // Arm the next watch before rendering so rapid saves are queued.
             this.pending=pending=watchFolder(root);
             pending.catch(()=>{});
+            if(s.diff && paths.some(p=>/\/\.git\/(HEAD|index|packed-refs|refs\/.*)$/.test(p))) paths=[];
             if(paths.length && paths.every(p=>p!==root && p!==s.path && ignore.test(p.slice(root.length+1)))) continue;
           } catch { pending=null; await cx.sleep(4000); }
         } else await cx.sleep(4000);
@@ -245,6 +263,8 @@ export default class Studio extends View {
         await cx.sleep(180);
         if(id!==this.generation) return;
         if(s.browse && (!paths.length || paths.some(p=>p===root || parent(p)===s.dir))) this.list(cx);
+        // A native remote deck is transferred in full on open or explicit refresh.
+        if(s.on && !s.browse && presentation.test(s.path)) continue;
         if(live(s)) {
           const assets=paths.some(p=>p.startsWith(parent(s.path)+"/") && /\.(css|js|mjs|svg|png|webp|jpe?g|json|woff2?)$/i.test(p) && !ignore.test(p.slice(root.length+1)));
           if(paths.includes(s.path) || paths.includes(root) || assets || (!paths.length && root!==home() && root!=="/")) this.load(cx);
@@ -257,6 +277,7 @@ export default class Studio extends View {
   close() {
     if(this.s) this.s.drag=null;
     this.closed=true;
+    this.search?.release();
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
     this.sessions.clear();
@@ -272,8 +293,17 @@ export default class Studio extends View {
       .child(div().p(16).text_color(theme().muted).child("正在载入网页…"));
   }
   render(cx) {
-    if(props()?.part==="terminal-title") return terminalHeader();
-    if(props()?.part==="status") return status(this).relative().child(transition(this));
+    if(props()?.part==="branches") return popupFrame(branchMenu(this));
+    if(props()?.part==="controls") return popupFrame(controls(this));
+    if(props()?.part==="launch") return popupFrame(launchMenu(this));
+    if(props()?.part==="terminal-title") {
+      return watchCard(this,terminalHeader().id("studio-terminal-header"),cx);
+    }
+    if(props()?.part==="status") {
+      watchSpaces(this,cx);
+      watchGit(this,cx);
+      return status(this).relative().child(transition(this));
+    }
     if(props()?.part==="brand") return brand().on_size_change((size,cx)=>{
       cx.spawn(async()=>setShared("studio.sideWidth",size.width));
     });
@@ -286,6 +316,7 @@ export default class Studio extends View {
     const t=theme(),s=this.s;
     const body=v_flex().id("studio").size_full().min_h(0).overflow_hidden().text_size(13).text_color(t.foreground)
       .on_size_change((size,cx)=>{this.width=size.width/settings().zoom;cx.notify();});
+
     if(this.width<210) {
       return body.items_center().justify_center().when(!moving,x=>x.child(
         action("expand-preview","chevrons-left-right",this.width>108?"展开预览":"","恢复预览宽度",
@@ -303,7 +334,7 @@ export default class Studio extends View {
     if(s.draft) return body.child(editPanel(this));
     if(s.agent && !s.path) return body.child(waiting(s));
     return body
-      .on_drop((e,cx)=>{if(!s.on && e.paths?.length) localFile(this,e.paths[0],cx);cx.notify();})
+      .on_drop((e,cx)=>{if(this.s===s) stageDrop(this,e.paths,cx);})
       .when(!s.browse,x=>x.child(toolbar(this)))
       .child(s.browse?files(this):live(s)?this.webBody(s):
         v_flex().id("preview-content").flex_1().min_h(0)
@@ -315,23 +346,25 @@ export default class Studio extends View {
             this.bodySize={width:size.width,height:size.height,top:(46+tabHeight)*settings().zoom};
             cx.notify();
           }).child(display(s,this.width)))
-      .child(h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(12).gap(6).items_center()
+      .child(transferBar(this) || h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(12).gap(6).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.browse?
-          (s.remote?(s.listing?"正在连接远程目录…":(s.mirror.writable?"远程 · ":"远程只读 · ")+s.mirror.name):s.on?"远程目录":s.detectError?"镜像识别失败，点刷新重试":"可拖入文件"):
+          (s.remote?(s.listing?"正在连接远程目录…":(s.mirror.writable?"可拖入上传 · ":"远程只读 · ")+s.mirror.name):s.on?"可拖入上传":s.detectError?"镜像识别失败，点刷新重试":"可拖入文件"):
           (s.data?.file && !s.error ? (s.remote?"远程 · ":"")+"双击居中" : (s.remote?(s.loading?"正在读取远程文件":editable(s)?"远程":"远程只读"):live(s)?"网页实时预览":s.pin?"已暂停跟随":s.agent?"跟随编辑":"自动刷新")+" · "+(s.updated||"读取中")+(s.data?.cut?" · 已截断":""))))
-        .when(!s.remote && !s.browse && (s.diff || (s.data?.text!==undefined && !rich.test(s.path))),x=>x
+        .when(remoteFile(s) && !s.browse,x=>x.child(action("download","arrow-down",
+          this.width<(s.data?.count>1?520:420)?"":"另存到本地","另存到本地",cx=>saveAs(this,s.path,cx))))
+        .when(!s.remote && !s.browse && (s.diff || live(s) || s.data?.text!==undefined || (s.data?.rows && /\.(csv|tsv)$/i.test(s.path)) || (s.error && !s.agent)),x=>x
           .child(action("diff","file-diff",this.width<350?"":s.diff?"返回":"差异","与 Git HEAD 比较",cx=>{
-            s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;this.load(cx);
+            s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;s.error=null;this.load(cx);
           },s.diff)))
         .when(!s.browse && s.data?.count>1,x=>x
-          .child(action("prev","chevron-left","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx);}))
+          .child(action("prev","chevron-left","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx,"page");}))
           .child(div().child(s.page+" / "+s.data.count))
-          .child(action("next","chevron-right","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx);})))
+          .child(action("next","chevron-right","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx,"page");})))
         .when(!s.browse && !!s.data?.file,x=>x
           .child(action("minus","","−","缩小",()=>zoomTo(s,s.zoom-.25)))
           .child(action("scale","",Math.round(s.zoom*100)+"%","恢复居中并适应窗口",()=>recenter(s)))
           .child(action("plus","plus","","放大",()=>zoomTo(s,s.zoom+.25))))
-        .child(action("refresh","refresh-cw",this.width<380?"":"刷新","重新读取",cx=>{
+        .child(action("refresh","refresh-cw",this.width<(s.data?.count>1 && remoteFile(s)?480:380)?"":"刷新","重新读取",cx=>{
           if(!this.pair.remote || s.error || s.listError) discover(this,this.pair,cx);
           if(s.browse) this.list(cx);
           else this.load(cx,"refresh");

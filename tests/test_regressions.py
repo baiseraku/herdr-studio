@@ -15,6 +15,17 @@ import commit_text
 
 
 class Regression(unittest.TestCase):
+    def test_terminal_background_matches_surface(self):
+        layout = json.loads(Path('layouts/studio.json').read_text())
+        for mode in ('light', 'dark'):
+            with self.subTest(mode=mode):
+                name = layout['theme'][mode]
+                theme = json.loads(Path('themes', name + '.json').read_text())
+                colors = {**theme['colors'], **layout.get('colors', {})}
+                # Herdr reports the RGB channels to Codex via OSC 11 even at zero alpha.
+                self.assertEqual(colors['background'], colors['surface'] + '00')
+                self.assertEqual(theme['background'], colors['surface'])
+
     def test_sensitive(self):
         for path in ['token.json','password.json','secrets.yaml','/work/.ssh/a.txt',
                      '/work/SECRET/config','/work/access_token.txt','/work/credentials/a']:

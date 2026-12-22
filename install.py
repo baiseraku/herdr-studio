@@ -19,10 +19,25 @@ def build_tool(name, inputs):
     return target
 
 
+def popup_files(home):
+    # Herdr isolates mod imports. Keep native menus unchanged in other layouts.
+    files = {}
+    for menu in ('menu', 'new-menu'):
+        native = home/'mods'/menu/'main.js'
+        if not native.is_file():
+            raise SystemExit(f'请先启动 Herdr 安装内置菜单 {menu}')
+        folder = Path('mods')/('studio-'+menu)
+        files[folder/'native.js'] = native
+        files[folder/'popup.js'] = ROOT/'mods/studio/popup.js'
+        files[folder/'main.js'] = ROOT/'mods/studio-popup/main.js'
+        files[folder/'mod.json'] = ROOT/'mods/studio-popup/mod.json'
+    return files
+
+
 def install(home=HOME, icon=ICON):
     layout = Path('layouts/studio.json')
     configs = [layout, Path('themes/studio-dark.json'), Path('themes/studio-light.json'),
-               Path('mods/studio/mod.json')]
+               Path('mods/studio-home/mod.json'), Path('mods/studio/mod.json')]
     for path in configs:
         json.loads((ROOT/path).read_text())
     if not shutil.which('swiftc') or not icon.is_file():
@@ -38,6 +53,8 @@ def install(home=HOME, icon=ICON):
     tools = [
         build_tool('annotate', [ROOT/'Annotate.swift', models, source/'PreviewAnnotationDrawing.swift',
                                 source/'PreviewAnnotationOverlay.swift']),
+        build_tool('lid', [ROOT/'Lid.swift']),
+        build_tool('save-as', [ROOT/'SaveAs.swift']),
         build_tool('web', [ROOT/'Web.swift']),
         build_tool('render', [ROOT/'Render.swift']),
     ]
@@ -45,7 +62,9 @@ def install(home=HOME, icon=ICON):
     subprocess.run(['/usr/bin/sips','-s','format','png','-Z','96',icon,'--out',logo],
                    check=True,stdout=subprocess.DEVNULL)
     module = Path('mods/studio')
-    files = {p:ROOT/p for p in configs}
+    files = popup_files(home)
+    files.update({p:ROOT/p for p in configs})
+    files[Path('mods/studio-home/main.js')] = ROOT/'mods/studio-home/main.js'
     for path in (ROOT/module).iterdir():
         if path.suffix in ('.py','.js') and path.is_file():
             files[module/path.name] = path

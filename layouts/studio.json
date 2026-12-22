@@ -1,11 +1,8 @@
 {
   "window_blur": true,
-  "colors": {
-    "background": "#00000000",
-    "canvas": "#00000000"
-  },
   "id": "root",
   "title": "Studio",
+  "terminal_menu": "studio-menu",
   "type": "column",
   "titlebar": "none",
   "traffic_lights": [
@@ -16,7 +13,7 @@
     "light": "studio-light",
     "dark": "studio-dark"
   },
-  "background": "chrome",
+  "background": "canvas",
   "terminal_opacity": 0,
   "terminal_padding": [
     12,
@@ -25,6 +22,21 @@
   "link_handlers": [
     "studio"
   ],
+  "options": {
+    "card_shadow": {
+      "kind": "choice",
+      "label": "聚焦卡片",
+      "default": "terminal",
+      "choices": [
+        { "value": "terminal", "label": "终端" },
+        { "value": "preview", "label": "文件预览" }
+      ],
+      "set": {
+        "terminal": { "main": { "shadow": "lg" }, "preview": { "shadow": null } },
+        "preview": { "main": { "shadow": null }, "preview": { "shadow": "lg" } }
+      }
+    }
+  },
   "resizable": false,
   "children": [
     {
@@ -80,7 +92,6 @@
             "weight": 10
           },
           "radius": 16,
-          "shadow": "md",
           "background": "surface",
           "padding": 5
         },
@@ -93,7 +104,6 @@
           "min": 295,
           "resizable": false,
           "radius": 16,
-          "shadow": "md",
           "background": "surface",
           "padding": 5,
           "children": [

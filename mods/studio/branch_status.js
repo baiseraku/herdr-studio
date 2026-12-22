@@ -1,0 +1,129 @@
+import { div } from "gpui-kit";
+import { agents, checking, focused, openOverlay, panes, settings, shared, setShared, spaces, theme, window as host } from "herdr";
+import { workspaceFolder } from "./workspaces.js";
+import { icon } from "./ui.js";
+import { locate } from "./git.js";
+
+export const branchHeight=380;
+const savedKey="studio.gitFolders";
+const signal="studio.gitRefresh";
+export function gitScope() {
+  const space=spaces().find(s=>s.active);
+  if(!space) return null;
+  const f=focused(),all=panes();
+  const pane=all.find(p=>p.pane===f?.pane);
+  const cwd=pane?.cwd||f?.cwd||workspaceFolder(space,all);
+  if(!cwd) return null;
+  const on=space.machine||null;
+  const location=JSON.stringify([space.id,on,cwd]);
+  const key=JSON.stringify([location,f?.tab,f?.pane]);
+  // Old folder-wide entries are read-only defaults. A pick belongs to one
+  // terminal, including when multiple panes share the same tab and cwd.
+  const picks=shared(savedKey)||[];
+  const choice=(picks.find(item=>item.location===key) ||
+    picks.find(item=>item.location===location))?.name;
+  return {cwd,on,key,choice,pane:f?.pane,name:space.name,hint:pane?.branch};
+}
+
+export function chooseRepo(scope,name) {
+  const others=(shared(savedKey)||[]).filter(item=>item.location!==scope.key);
+  setShared(savedKey,[{location:scope.key,name},...others.slice(0,127)]);
+}
+
+export function refreshGit() {
+  setShared(signal,Date.now());
+}
+
+const mirrorSignal="studio.mirrorGitChanged";
+
+// Keep names, paths and commit IDs in this view. Other views only need the
+// binding and a change token to invalidate their own cached snapshots.
+function publishMirror(view,info) {
+  if(!info.mirror || !info.repo) return;
+  const {binding}=info.mirror;
+  const {cwd,head,commit}=info.repo;
+  const id=JSON.stringify([binding,cwd]), revision=JSON.stringify([head,commit]);
+  if(!view.mirrorHeads) view.mirrorHeads=new Map();
+  const previous=view.mirrorHeads.get(id);
+  view.mirrorHeads.set(id,revision);
+  if(previous && previous!==revision) setShared(mirrorSignal,{binding,at:Date.now()});
+}
+
+export function syncMirrorGit(view,cx) {
+  const event=shared(mirrorSignal), s=view.s;
+  if(!event || !s.remote || event.binding!==s.mirror?.binding || s.gitChange===event.at) return;
+  s.gitChange=event.at;
+  // list/load supersede older reads by serial. load routes open drafts to
+  // checkDisk, which keeps modified text and reports conflicting changes.
+  if(s.browse) view.list(cx);
+  else if(s.path) view.load(cx,"refresh");
+}
+
+export function startGit(view,cx) {
+  if(checking()) return;
+  cx.timer.every(15000,cx=>{
+    if(!view.closed && host()?.visible!==false && !view.loadingGit) watchGit(view,cx,true);
+  });
+}
+
+export function watchGit(view,cx,force=false) {
+  if(checking() || view.closed) return;
+  const scope=gitScope();
+  const key=JSON.stringify([scope?.key,scope?.choice,scope?.hint,shared(signal)]);
+  const visible=host()?.visible!==false;
+  const resumed=visible && view.gitVisible===false;
+  view.gitVisible=visible;
+  const working=!!scope && agents().some(a=>a.pane===scope.pane && a.status==="working");
+  const finished=view.gitWorking && !working;
+  view.gitWorking=working;
+  if(view.gitKey===key && !force && !finished && !resumed) return;
+  view.gitKey=key;
+  // A slow reply from A must not win after a quick A -> B -> A transition.
+  const request=view.gitRequest=(view.gitRequest||0)+1;
+  if(view.gitScope?.key!==scope?.key || view.gitScope?.choice!==scope?.choice) view.gitInfo=null;
+  view.gitScope=scope;
+  view.loadingGit=!!scope;
+  if(!scope) return;
+  cx.spawn(async cx=>{
+    await cx.sleep(80);
+    if(view.closed || request!==view.gitRequest) return;
+    let info;
+    try { info=await locate(scope,scope.choice); }
+    catch(e) { info={error:e.message}; }
+    if(view.closed || request!==view.gitRequest) return;
+    view.gitInfo=info;
+    view.loadingGit=false;
+    publishMirror(view,info);
+    cx.notify();
+  });
+}
+
+export function branchButton(view,button) {
+  const t=theme(),scope=view.gitScope,info=view.gitInfo,repo=info?.repo;
+  const label=repo?repo.label:info?.folders?.length?"选择仓库":info?.error?"Git 异常":
+    view.loadingGit?"Git…":"无仓库";
+  const path=repo?.cwd||info?.mirror?.root||scope?.cwd||"";
+  const alias=info?.mirror && info.mirror.root===path?scope?.name:null;
+  const name=info?.choice||alias||path.split(/[\\/]/).filter(Boolean).pop()||"工作区";
+  const narrow=(view.barWidth||1320)<920;
+  const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||repo?.label||"Git 分支"].join(" · ");
+  let anchor;
+  return button.max_w(narrow?185:330)
+    .px(8).rounded(5).cursor_pointer().hover(x=>x.bg(t.hover))
+    .tooltip(tip).accessibility_label("切换 Git 分支 · "+label)
+    .on_mouse_down("left",e=>{anchor=e.bounds;})
+    .on_click(()=>{
+      const live=gitScope();
+      if(!live || live.key!==scope?.key) return;
+      const zoom=settings().zoom||1,width=364,height=branchHeight;
+      const at=anchor?{x:Math.max(4,anchor.x+anchor.width-width*zoom),
+        y:Math.max(4,anchor.y-(height+8)*zoom)}:"pointer";
+      openOverlay({mod:"studio",kind:"popup",frame:"none",at,width,height,props:{part:"branches",key:live.key,head:repo?.head,commit:repo?.commit}});
+    })
+    .child(icon(repo && !repo.branch?"git-commit":"git-branch",14,repo?t.accent:t.muted))
+    .child(div().min_w(0).max_w(narrow?55:128).truncate().text_color(t.foreground).child(name))
+    .child(div().flex_none().text_color(t.dim).child("｜"))
+    .child(div().min_w(0).max_w(narrow?66:136).truncate().font_medium()
+      .text_color(repo?t.accent:t.muted).child(label))
+    .child(icon("chevron-up",12,t.muted));
+}

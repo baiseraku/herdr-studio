@@ -2,7 +2,7 @@ import { moving } from "./motion.js";
 import { appHome, exec, layout, settings, shared, readTextFile, writeTextFile, window as host } from "herdr";
 
 export const html=path=>/\.html?$/i.test(path||"");
-export const live=s=>s && !s.draft && !s.on && (!s.remote || (s.snapshot && !s.error)) && !s.browse && !s.raw && s.interactive && html(s.path);
+export const live=s=>s && !s.diff && !s.draft && !s.on && (!s.remote || (s.snapshot && !s.error)) && !s.browse && !s.raw && s.interactive && html(s.path);
 
 export function slot(view,id,size=view.webSize) {
   const root=layout()?.children||[];
