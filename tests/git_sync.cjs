@@ -39,7 +39,7 @@ const sync=()=>api.syncMirrorGit(preview,cx);
   assert.deepEqual(changes,["refresh","list"]);
   tick();await flush();sync();
   assert.equal(changes.length,2);
-  visible=false;api.watchGit(view,cx);tick();await flush();
+  visible=false;tick();await flush();
   assert.equal(reads,4);
   visible=true;branch="next";api.watchGit(view,cx);await flush();
   assert.equal(reads,5);

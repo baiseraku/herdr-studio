@@ -19,8 +19,8 @@ async function saveCard(view) {
   await writeTextFile(path,JSON.stringify(config,null,2)+"\n",raw);
 }
 
-function selectCard(view,card,cx) {
-  view.card??=layoutOptions().card_shadow;
+export function selectCard(view,card,cx) {
+  if(!view.savingCard) view.card=layoutOptions().card_shadow;
   if(view.card===card) return;
   view.card=card;
   if(view.savingCard) return;
@@ -47,7 +47,7 @@ export function watchCard(view,bar,cx) {
   const sidebar=area?.children.find(n=>n.id==="sidebar");
   const preview=area?.children.find(n=>n.id==="preview");
   const main=area?.children.find(n=>n.id==="main");
-  if(!preview || !main) return bar;
+  if(!preview || !main || shared("studio.compact")?.active) return bar;
   const f=focused(),key=JSON.stringify([f?.space,f?.tab,f?.pane,f?.terminal]);
   if(key!==view.cardContext || preview.hidden) selectCard(view,"terminal",cx);
   view.cardContext=key;

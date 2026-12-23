@@ -10,7 +10,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0,str(Path('mods/studio').resolve()))
-import edits
+from private_names import private_path
+import git_history
 import commit_text
 
 
@@ -27,21 +28,19 @@ class Regression(unittest.TestCase):
                 self.assertEqual(theme['background'], colors['surface'])
 
     def test_sensitive(self):
-        for path in ['token.json','password.json','secrets.yaml','/work/.ssh/a.txt',
-                     '/work/SECRET/config','/work/access_token.txt','/work/credentials/a']:
-            self.assertFalse(edits.safe_name(Path(path)),path)
-        self.assertTrue(edits.safe_name(Path('/work/notes.md')))
-
-    def test_audit(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder)
-            log=root/'.ferret/audit.log'
-            log.parent.mkdir()
-            record=dict(at='2026-05-06T12:34:56Z',tool='remote_write',path='notes.md')
-            log.write_text((json.dumps(record)+'\n')*2)
-            rows=edits.audit(root,0)
-            self.assertEqual(len(rows),2)
-            self.assertLess(rows[0][2],rows[1][2])
+        blocked = ['token.json','password.json','secrets.yaml','work/.ssh/a.txt',
+                   'work/SECRET/config','work/access_token.txt','work/credentials/a',
+                   'auth.toml','auth-backup.json','credentials.js','passwords.md',
+                   'access-token.py','env.prod','test.secret.ts','secret/auth.js',
+                   'id_dsa','ID_RSA','.netrc','.npmrc','.pypirc','.kube/config',
+                   'dir/.custom','dir/.unknown/keys','dir/.env.prod','a.pfx','keys.kdbx']
+        for path in blocked:
+            self.assertTrue(private_path(path),path)
+            with self.assertRaises(git_history.ReviewError, msg=path):
+                git_history.check_path(path)
+        for path in ['notes.md','auth.js','env.json','token.md','.gitignore','.github/workflows/test.yml']:
+            self.assertFalse(private_path(path),path)
+            git_history.check_path(path)
 
     def test_same_metadata(self):
         with tempfile.TemporaryDirectory() as folder:

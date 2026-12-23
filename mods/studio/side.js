@@ -1,7 +1,7 @@
 import { visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, focused, run, openOverlay, pickFolder, layout, settings, window as host } from "herdr";
+import { theme, spaces, panes, terminals, focused, run, openOverlay, pickFolder, layout, shared, settings, window as host } from "herdr";
 import { action, icon, header, stateLabel } from "./ui.js";
 
 function menu(tab,target) {
@@ -181,7 +181,7 @@ export function brand() {
   const zoom=pref.zoom||1;
   const padding=area?.padding||[0,0];
   const offset=lights?Math.max(6,(lights[0]+73)/zoom-padding[1]):6;
-  const hidden=area?.children?.find(n=>n.id==="preview")?.hidden;
+  const hidden=area?.children?.find(n=>n.id==="preview")?.hidden || shared("studio.compact")?.active==="terminal";
   return h_flex().relative().size_full().items_center().pl(offset).pr(4).gap(5)
     .when(!!lights,x=>x.child(glass(lights,padding,zoom,win.active,pref.dark)))
     .child(image("mods/studio/herdr.png").w(26).h(26).flex_none())

@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('fs');
 const src=name=>fs.readFileSync('mods/studio/'+name+'.js','utf8').replace(/^import .*$/gm,'').replaceAll('export default ','').replaceAll('export ','');
-const {Studio,createPair,receive}=new Function('View','ScrollHandle','recenter','html',src('main')+src('follow')+';return {Studio,createPair,receive}')(class {},{new:()=>({})},()=>{},()=>false);
+const {Studio,createPair}=new Function('View','ScrollHandle','recenter','html',src('main')+src('sources')+';return {Studio,createPair}')(class {},{new:()=>({})},()=>{},()=>false);
 const view=new Studio(),pair=view.pair=createPair('/local',null,'t'),cx={notify(){},stop_propagation(){}};
 let query='abc';
 view.filter={value:()=>query,set_value:x=>query=x};
@@ -28,11 +28,12 @@ track.on_window_mouse_move(event(end),cx);
 track.on_window_mouse_up(event(end),cx);
 }
 slide(0,1);assert.equal(query,'');query='xyz';view.open('/remote/b',cx);
-receive(view,pair,cx,'/local/c',1);assert.equal(view.s,pair.remote);
-slide(2);assert.equal(view.s.path,'/local/c');assert.equal(pair.pending,null);
+assert.equal(view.s,pair.remote);
+slide(2);assert.equal(view.s,pair.changes);assert.equal(view.watching,null);
+const scroll=view.s.scroll;assert(scroll);
 slide(0);assert.equal(view.s.path,'/local/a');assert.equal(view.s.zoom,2);assert.equal(query,'abc');
-receive(view,pair,cx,'/local/c',2);
-slide(2);assert.equal(view.watched,pair.agent);
+pair.changes.fold={work:true};
+slide(2);assert.equal(view.s,pair.changes);assert(view.s.fold.work);assert.equal(view.s.scroll,scroll);
 slide(1);assert.equal(query,'xyz');assert.equal(view.s.path,'/remote/b');
 slide(0);pair.remote=null;slide(1);assert.equal(view.s,pair.mine);
-console.log('slider, paths, zoom, queries, pending edit, watcher, disabled remote passed');
+console.log('slider, paths, zoom, queries, changes, watcher, disabled remote passed');

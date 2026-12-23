@@ -23,7 +23,38 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     assert original.read_text()=='{"children":[]}'
     for name in ('main.js','mod.json'):
         assert (root/'mods/studio-home'/name).read_bytes()==(Path('mods/studio-home')/name).read_bytes()
-    for name in ('git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','transfer.js'):
+    for name in ('changes.js','review.js','git_history.py','git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','transfer.js'):
         assert (root/'mods/studio'/name).is_file()
     assert (root/'layouts/studio.json').read_bytes()==Path('layouts/studio.json').read_bytes()
     print("isolated install passed")
+    from unittest.mock import patch
+    import os
+    icon=Path('/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns')
+    assert install.install(root,icon) is None
+    layout=root/'layouts/studio.json'
+    dark=root/'themes/studio-dark.json'
+    layout.write_text('custom layout')
+    dark.write_text('custom theme')
+    saved=install.install(root,icon)
+    assert (saved/'layouts/studio.json').read_text()=='custom layout'
+    assert (saved/'themes/studio-dark.json').read_text()=='custom theme'
+    assert install.install(root,icon) is None
+    layout.write_text('again')
+    dark.write_text('also changed')
+    missing=root/'mods/studio/changes.js'
+    missing.unlink()
+    replace=os.replace
+    def fail(src,dst):
+        if dst==layout:
+            raise OSError('simulated publish failure')
+        replace(src,dst)
+    with patch.object(install.os,'replace',fail):
+        try: install.install(root,icon)
+        except OSError as error: assert 'simulated' in str(error)
+        else: raise AssertionError('installer ignored the publish failure')
+    assert not missing.exists()
+    assert dark.read_text()=='also changed' and layout.read_text()=='again'
+    try: install.deploy(root,{Path('mods/studio/main.js'):Path('mods/studio/main.js')})
+    except FileNotFoundError as error: assert 'changes.js' in str(error)
+    else: raise AssertionError('incomplete import set installed')
+    print('Reinstall, dependency check, backup and rollback passed')

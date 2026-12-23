@@ -10,6 +10,32 @@ from harness_icons import ICONS, apply_icons
 
 
 class HarnessIcons(unittest.TestCase):
+    def test_preflight(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            table = home/'programs.json'
+            for invalid in ([], {'programs':[]}, {'programs':{'pi':False}}):
+                table.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    apply_icons(home)
+                self.assertFalse((home/ICONS).exists())
+                self.assertEqual(json.loads(table.read_text()),invalid)
+            table.write_text('{}')
+            with patch('harness_icons.ROOT',home), self.assertRaises(FileNotFoundError):
+                apply_icons(home)
+            self.assertFalse((home/ICONS).exists())
+            self.assertEqual(table.read_text(),'{}')
+            partial = home/'partial'
+            (partial/ICONS).mkdir(parents=True)
+            for src in ICONS.glob('*.svg'):
+                if src.name!='codex.svg':
+                    (partial/src).write_bytes(src.read_bytes())
+            with patch('harness_icons.ROOT',partial), self.assertRaisesRegex(FileNotFoundError,'codex'):
+                apply_icons(home)
+            self.assertFalse((home/ICONS).exists())
+            self.assertEqual(table.read_text(),'{}')
+
     def test_programs(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

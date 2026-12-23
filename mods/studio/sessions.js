@@ -6,7 +6,7 @@ import { checkDisk } from "./edit.js";
 
 export function retire(pair) {
   pair.retired=true;
-  for(const state of [pair.mine,pair.remote,pair.agent].filter(Boolean)) {
+  for(const state of [pair.mine,pair.remote,pair.changes].filter(Boolean)) {
     state.retired=true;
     state.serial=(state.serial||0)+1;
     state.listId=(state.listId||0)+1;

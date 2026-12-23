@@ -16,12 +16,19 @@ const {beginEdit,checkDisk,save,finish,sendSelection,editable}=new Function("cre
  },n=>notices.push(n),cmd=>pasted.push(cmd),()=>({terminal:"t1",pane:"p1"}),()=>[{pane:"p1",program:{agent}}]);
 (async()=>{
 const s=view.s;
-for(const flag of ["remote","agent","on","diff","browse"])assert(!editable({...s,[flag]:true}));
+for(const flag of ["remote","on","diff","browse"])assert(!editable({...s,[flag]:true}));
 assert(!editable({...s,data:{text:"x",cut:true}}));
+s.data.text="first\r\nsecond\n";
+beginEdit(view,cx);assert(!s.draft);assert.match(notices.pop().title,/混用/);
+s.data.text=disk;
 beginEdit(view,cx);await flush();
 const d=s.draft;
 d.code.set_value("C\nD\n");save(s,cx);await flush();
 assert.equal(disk,"C\r\nD\r\n");assert(!d.dirty);
+disk="mixed\r\ntest\n";checkDisk(s,cx);await flush();
+d.code.set_value("replaced");save(s,cx);await flush();
+assert.equal(disk,"mixed\r\ntest\n");assert.match(notices.pop().title,/混用/);
+d.code.set_value(d.baseline);
 disk="new";checkDisk(s,cx);await flush();assert.equal(d.code.value(),"new");
 d.code.set_value("mine");disk="other";save(s,cx);await flush();
 assert.equal(disk,"other");assert.equal(d.conflict.text,"other");assert.equal(d.code.value(),"mine");

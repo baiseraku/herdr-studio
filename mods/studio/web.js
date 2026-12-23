@@ -13,15 +13,17 @@ export function slot(view,id,size=view.webSize) {
   const zoom=settings().zoom||1;
   const [top,left]=area?.padding||[0,0];
   const inset=preview?.padding||0;
-  const side=sidebar?.hidden?0:(shared("studio.sideWidth")||sidebar?.size?.px*zoom)
+  // GPUI measurements, window bounds and CGWindow use window points.
+  // Scale only the layout constants. The screenshot has its own pixel ratio.
+  const side=sidebar?.hidden?0:(shared("studio.sideWidth")??sidebar?.size?.px*zoom)
     +((area?.gap||0)+(area?.divider?.width||0))*zoom;
-  const x=Math.round(side+(left+inset)*zoom);
-  const y=Math.round(size.top+(top+inset+(view.extraTop||0))*zoom);
-  const viewport=window.viewport_size();
+  const x=side+(left+inset)*zoom;
+  const y=(size.top+top+inset+(view.extraTop||0))*zoom;
+  const viewport=window.viewport_size(),bounds=window.bounds();
   return {
     id,capture:view.capture||null,path:view.s.remote?view.s.snapshot:view.s.path,revision:view.s.revision||0,
     x,y,width:size.width,height:size.height,
-    hostX:window.bounds().x,hostY:window.bounds().y,
+    hostX:bounds.x,hostY:bounds.y,
     viewportWidth:viewport.width,viewportHeight:viewport.height,
     visible:!moving && !!preview && !preview.hidden && host()?.visible!==false && shared("layout")==="studio"
   };

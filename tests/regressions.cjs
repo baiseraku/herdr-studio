@@ -23,8 +23,8 @@ assert.equal(pending.mine.listId,5);assert(pending.retired);
 let cwd="/a";
 const {Studio}=api("main","Studio",{
   View:class {},focused:()=>({terminal:"t1",tab:"tab"}),spaces:()=>[{id:"s",active:true}],
-  panes:()=>[{cwd}],createPair:api("follow","createPair").createPair,discover(){},follow(){},
-  prune,trackWork(){},shared(){},recenter(){},ScrollHandle:{new(){return {}}}
+  panes:()=>[{cwd}],createPair:api("sources","createPair").createPair,discover(){},
+  prune,shared(){},recenter(){},ScrollHandle:{new(){return {}}}
 });
 const v=new Studio();
 v.filter={value:()=>""};v.watch=v.list=()=>{};
@@ -32,3 +32,56 @@ v.select({});const original=v.s;
 original.draft={};cwd="/b";v.select({});assert.equal(v.s,original);
 original.draft=null;v.select({});assert.equal(v.s.root,"/b");
 console.log("HTML, quota isolation, retirement and draft retention passed");
+for (const zoom of [1,1.5,2]) {
+  const {slot}=api('web','slot',{
+    moving:false,host:()=>({visible:true}),settings:()=>({zoom}),
+    layout:()=>JSON.parse(fs.readFileSync("layouts/studio.json","utf8")),
+    shared:k=>k==="layout"?"studio":237*zoom,
+    window:{viewport_size:()=>({width:1469,height:827}),bounds:()=>({x:12,y:33})}
+  });
+  const bounds=slot({s:html,extraTop:32},"fixture",{width:600,height:300,top:90});
+  assert.deepEqual([bounds.x,bounds.y,bounds.width,bounds.height],[263*zoom,137*zoom,600,300]);
+  assert.deepEqual([bounds.viewportWidth,bounds.viewportHeight,bounds.hostX,bounds.hostY],[1469,827,12,33]);
+}
+const {previewText}=api("preview","previewText");
+const reload=api("main","Studio",{
+  View:class {},live:()=>false,previewText,prepareEditor:()=>{},
+  read:async()=>({text:"same",cut:clipped})
+});
+let clipped=true,shown="";
+const loading=new reload.Studio();
+loading.s={path:"notes.txt",data:{text:"same"},editor:{set_value:v=>shown=v},page:1};
+(async()=>{
+  let task;
+  const cx={spawn:f=>task=f(cx),notify(){}};
+  loading.load(cx);await task;
+  assert.equal(shown,"same\n… 已截断");
+  clipped=false;loading.load(cx);await task;
+  assert.equal(shown,"same");
+  console.log("Window coordinates at 100–200% zoom and reload truncation passed");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+(async()=>{
+  const {spawnSync}=require('node:child_process');
+  const {Studio}=api('main','Studio',{
+    View:class {},exec:(cmd,args)=>{const r=spawnSync(cmd,args,{encoding:'utf8'});return {code:r.status,stdout:r.stdout};}
+  });
+  fs.mkdirSync('.cache',{recursive:true});
+  const dir=fs.mkdtempSync('.cache/list-');
+  try {
+    fs.mkdirSync(dir+'/folder');
+    fs.symlinkSync('folder',dir+'/alias','dir');
+    fs.writeFileSync(dir+'/readme','test');
+    let pending;
+    const view=new Studio();
+    view.s={dir};
+    view.list({spawn:f=>pending=f({notify(){}})});
+    await pending;
+    assert.deepEqual(view.s.entries,['dfolder','freadme']);
+    let cancelled=0;
+    view.gitTimer=view.quotaTimer={cancel:()=>cancelled++};
+    view.close();
+    assert.equal(cancelled,2);
+    console.log("Symlink directories excluded and status timers cancelled");
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,5 +1,4 @@
 import { request } from "./transport.js";
-import { follow } from "./follow.js";
 import { exec, readTextFile, writeTextFile, layout, window as host } from "herdr";
 
 export function discover(view,pair,cx) {
@@ -22,21 +21,16 @@ export function discover(view,pair,cx) {
         old.editor?.release();
         old.scroll?.release();
         pair.remote=null;
-        pair.pending=null;
         s.mirror=null;
         if(pair.active==="remote") {
           if(view.pair===pair) view.showTab("mine",cx);
           else pair.active="mine";
         }
-        if(!info.id) {
-          if(view.pair===pair) follow(view,pair,cx);
-          return;
-        }
+        if(!info.id) return;
       }
       s.mirror=info;
       pair.remote={root:info.root,dir:info.dir,localRoot:s.localRoot,on:null,mirror:info,
         remote:true,recent:[],browse:true};
-      if(view.pair===pair) follow(view,pair,cx);
       if(pair.auto && pair.active==="mine" && !s.path && s.dir===s.localRoot) {
         if(view.pair===pair) view.showTab("remote",cx);
         else pair.active="remote";
@@ -68,7 +62,7 @@ export async function mirrorFile(s,serial,mode) {
   s.loading=true;
   try {
     if((mode==="render" || mode==="page") && s.snapshot) return s.snapshot;
-    const data=await request(s.agent?"follow":mode==="refresh"?"refresh":"get",s,s.path);
+    const data=await request(mode==="refresh"?"refresh":"get",s,s.path);
     if(s.serial!==serial) return null;
     if(mode==="poll" && s.snapshot===data.file && !s.error) return null;
     s.snapshot=data.file;

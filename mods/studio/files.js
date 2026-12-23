@@ -84,11 +84,6 @@ export function toolbar(view) {
     controls.push(action("raw",s.raw?"eye":"code",wide?(s.raw?"预览":"源码"):"",s.raw?"查看渲染效果":"查看源码",cx=>{
       s.raw=!s.raw;s.data=null;view.load(cx);
     },s.raw));
-  if(s.agent) controls.push(action("pin",s.pin?"play":"circle-pause",wide?(s.pin?"继续":"暂停"):"",
-    s.pin?"继续跟随最新文件":"暂停切换文件，当前文件仍会刷新",cx=>{
-      s.pin=!s.pin;
-      if(!s.pin && view.pair.pending) view.showTab("agent",cx);
-    },s.pin));
   if(!s.diff && !s.on && (!s.remote || s.snapshot) && html(s.path) && !s.raw) controls.push(action("interactive",s.interactive?"circle-pause":"play",
     wide?(s.interactive?"静态":"运行"):"",s.interactive?"切换到静态正文":"使用 WebKit 运行此页面的脚本",cx=>{
       s.interactive=!s.interactive;view.load(cx);
@@ -100,13 +95,13 @@ export function toolbar(view) {
       else await exec("/usr/bin/qlmanage",["-p",path],{timeout:600000});
     })));
   return header()
-    .when(!s.agent,x=>x.child(action("files","chevron-left","","返回文件列表",cx=>{
+    .child(action("files","chevron-left","","返回文件列表",cx=>{
       s.browse=true;view.watch(cx);view.list(cx);
-    })))
+    }))
     .child(div().id("file-name").flex_1().truncate().font_semibold()
       .tooltip(s.path).child(nameOf(s.path)))
     .children(controls)
-    .when(!s.agent && !s.on && !s.remote,x=>x.child(openButton(view,s)));
+    .when(!s.on && !s.remote,x=>x.child(openButton(view,s)));
 }
 
 function openButton(view,s) {

@@ -7,7 +7,7 @@ import { localFile } from "./mirror.js";
 const base=path=>path.split("/").pop();
 const directory=s=>s.browse?s.dir:s.path?.slice(0,s.path.lastIndexOf("/"))||"/";
 export const remoteFile=s=>!!(s.on || s.remote);
-export const writable=s=>!s.agent && (!s.remote || !!s.mirror?.writable);
+export const writable=s=>!s.changes && (!s.remote || !!s.mirror?.writable);
 const warn=title=>notify({title,level:"warning"});
 
 function channel(s) {
@@ -62,12 +62,6 @@ export function stageDrop(view,paths,cx) {
   const s=view.s;
   if(!paths?.length || s.draft || view.closed) return;
   if(s.transfer) return warn("请等待当前传输完成");
-  if(s.agent) {
-    if(!s.on && paths.length===1) localFile(view,paths[0],cx);
-    else warn("请切换到本地或远程目录后拖入");
-    cx.notify();
-    return;
-  }
   if(!writable(s)) return warn("远程镜像只读，无法上传");
   const dir=directory(s);
   if(!dir) return warn("请先打开目标目录");

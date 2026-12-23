@@ -5,10 +5,12 @@ for file in mods/studio/*.js mods/studio-home/*.js mods/studio-popup/*.js; do no
 for file in tests/*.cjs; do node "$file"; done
 python3 -B tests/test_git_mirror.py
 python3 -B tests/test_regressions.py
-python3 -B tests/test_transfer.py
+STUDIO_STUB=1 python3 -B tests/test_transfer.py
+STUDIO_STUB=1 python3 -B tests/test-mirror-save.py
 python3 -B tests/test_slides.py
 python3 -B tests/test_icons.py
 if test -d /Applications/Ferret.app/Contents/Resources/remote_mcp; then
+  python3 -B tests/test_transfer.py
   python3 -B tests/test-mirror-save.py
 fi
 if test "$(uname)" = Darwin; then

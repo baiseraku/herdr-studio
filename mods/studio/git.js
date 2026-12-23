@@ -43,7 +43,7 @@ async function mirrorGit(cwd,data) {
   let info;
   try {
     const result=await exec("/usr/bin/python3",["-I","-B",appHome()+"/mods/studio/git_mirror.py",
-      cwd,JSON.stringify(data)],{timeout:write?120000:40000});
+      cwd,JSON.stringify(data)],{timeout:write?120000:data.op==="review"?90000:40000});
     if(result.code!==0) throw Error();
     info=JSON.parse(result.stdout);
   } catch {
@@ -58,9 +58,9 @@ async function mirrorGit(cwd,data) {
 
 // A folder such as DSH can contain several independent repositories.
 // Only inspect direct children, without following links or searching recursively.
-export async function locate(scope,choice,details=false,binding) {
+export async function locate(scope,choice,details=false,binding,query) {
   if(!scope.on) {
-    const info=await mirrorGit(scope.cwd,{op:details?"menu":"summary",choice,binding});
+    const info=await mirrorGit(scope.cwd,{op:query?"review":details?"menu":"summary",choice,binding,query});
     if(info) return info;
   }
   const repo=await repository(scope);

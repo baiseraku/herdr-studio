@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE))
 
 def request(cwd, data):
     op = data['op']
-    if op not in ('summary', 'menu', 'switch'):
+    if op not in ('summary', 'menu', 'switch', 'review'):
         raise ValueError('未知 Git 操作')
     where = Path(cwd).resolve()
     marked = any((p/'.ferret/binding.json').is_file() or (p/'.ferret/meta.json').is_file()
@@ -35,11 +35,15 @@ def request(cwd, data):
         relative = '.'
     payload = dict(data, root=ws.remote_path, relative=relative)
     program = (HERE/'git_worker.py').read_text()
+    if op == 'review':
+        program = (HERE/'private_names.py').read_text()+'\n'+(HERE/'git_history.py').read_text()+'\n'+program
     # Ferret remote_exec takes a shell command. Quote the fixed program and
     # one JSON argument separately. Branch names never become shell syntax.
     command = 'python3 -I -B -c '+shlex.quote(program)+' '+shlex.quote(json.dumps(payload))
     write = op == 'switch'
-    result = remote_ops.remote_exec(ws, command, timeout=100 if write else 20, max_output=2_000_000)
+    # Allow for four repository checks (8 s each) before review's own Git calls.
+    timeout = {'switch': 100, 'review': 75}.get(op, 20)
+    result = remote_ops.remote_exec(ws, command, timeout=timeout, max_output=2_000_000)
     if result['timedOut'] or result['truncated'] or result['exitCode']:
         return {'error': '未能确认远端切换结果，请刷新核对' if write else '远端 Git 请求失败或结果不完整'}
     info = json.loads(result['stdout'].strip().splitlines()[-1])

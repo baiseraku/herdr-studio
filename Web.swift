@@ -7,6 +7,7 @@ struct Slot: Decodable {
     let id: String
     let path: String
     let revision: Int
+    // All positions and dimensions are already in macOS window points.
     let x, y, width, height, viewportWidth, viewportHeight: CGFloat
     let hostX, hostY: CGFloat
     let visible: Bool

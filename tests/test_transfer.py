@@ -14,10 +14,10 @@ sys.path.insert(0,str(Path('mods/studio').resolve()))
 import transfer as tx
 import transfer_io as endpoint
 
-FERRET = Path('/Applications/Ferret.app/Contents/Resources/remote_mcp').is_dir()
-if FERRET:
-    import mirror
-    from remote_mcp import remote_helper
+import ferret_fixture
+ferret_fixture.setup()
+import mirror
+from remote_mcp import remote_helper
 
 
 class Transfers(unittest.TestCase):
@@ -80,6 +80,17 @@ class Transfers(unittest.TestCase):
         with self.assertRaises(tx.TransferError):
             tx.upload_data(bad,100)
 
+    def test_upload_names(self):
+        for name in ('id_dsa','.netrc','.npmrc','.pypirc','.hidden','key.pem'):
+            source=self.root/name
+            source.write_bytes(b'data')
+            with self.assertRaises(tx.TransferError, msg=name):
+                tx.upload_data(source,100)
+        for name in ('auth.js','env.json','token.md'):
+            source=self.root/name
+            source.write_bytes(b'data')
+            self.assertEqual(tx.upload_data(source,100),b'data')
+
     def test_native(self):
         run=subprocess.run
         def local(argv,**kw):
@@ -97,7 +108,6 @@ class Transfers(unittest.TestCase):
                 self.run_op('download',{'on':'test-machine'})
         self.assertFalse(self.output.exists())
 
-    @unittest.skipUnless(FERRET,'Ferret not installed')
     def test_mirror(self):
         (self.root/'.ferret').mkdir()
         ws=SimpleNamespace(id='test',probe_host='test-only',remote_path=str(self.host),

@@ -8,8 +8,11 @@ import { nameOf, createEditor } from "./preview.js";
 
 const markdown=p=>/\.(md|markdown)$/i.test(p);
 const warn=title=>notify({title,level:"warning"});
+function mixedLines(text) {
+  return text.includes("\r\n") && /(^|[^\r])\n/.test(text);
+}
 export function editable(s) {
-  return !(s.interactive && !s.raw) && !s.on && (!s.remote || !!s.mirror?.writable) && !s.agent && !s.browse && !s.error && !s.diff &&
+  return !(s.interactive && !s.raw) && !s.on && (!s.remote || !!s.mirror?.writable) && !s.browse && !s.error && !s.diff &&
     s.data?.text!==undefined && !s.data.cut && !s.draft;
 }
 
@@ -30,6 +33,7 @@ export function beginEdit(view,cx) {
   const s=view.s;
   if(!editable(s)) return;
   const text=s.data.text;
+  if(mixedLines(text)) return warn("文件混用 CRLF 和 LF，已保持只读，避免改写未编辑的行");
   const selection=s.editor?.selected_range();
   const code=createEditor(s,text,false);
   const d=s.draft={code,split:false,saving:false};
@@ -89,6 +93,8 @@ function save(s,cx,replace=false) {
   if(!d || d.saving || (!replace && d.conflict)) return;
   const expected=replace?d.conflict?.text:d.original;
   if(expected==null) return;
+  if(mixedLines(expected) || mixedLines(d.original))
+    return warn("文件混用 CRLF 和 LF，未保存");
   const snapshot=d.code.value();
   if(!replace && snapshot===d.baseline) return;
   // Restore CRLF for files whose editor normalized line endings.

@@ -123,6 +123,12 @@ def run(request):
     repo = info.get('repo')
     if request['op'] == 'switch':
         return switch(repo, request['expected'], request['row'])
+    if repo and request['op'] == 'review':
+        query = request['query']
+        if query.get('cwd', repo['cwd']) != repo['cwd']:
+            raise GitError('仓库已变化，请刷新')
+        # The bridge prepends the shared read-only Git module for this operation.
+        info['review'] = review(Path(repo['cwd']), query, repo['commit'])
     if repo and request['op'] == 'menu':
         menu(repo)
     return info

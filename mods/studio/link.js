@@ -1,4 +1,4 @@
-import { appHome, exec, run, setShared } from "herdr";
+import { appHome, exec, run, shared, setShared } from "herdr";
 
 // Local paths keep Herdr's verified resolution. Unresolved links can name a
 // remote file only when the source terminal belongs to a registered mirror.
@@ -17,7 +17,8 @@ export async function handleLink({link, source}) {
       mirror=info.id;
     } catch { return "pass"; }
   }
-  run("layout.show",{id:"preview"});
+  if(shared("studio.compact")?.active) run("studio.open-preview");
+  else run("layout.show",{id:"preview"});
   setShared("studio.open",{path,mirror,tab:source.tab,terminal:source.terminal,at:Date.now()});
   return "handled";
 }

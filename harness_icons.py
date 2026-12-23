@@ -9,6 +9,8 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()/'.config/herdr-app'
 ICONS = Path('mods/studio/harness')
+REQUIRED = set('''amp antigravity claude codex copilot crush cursor dsh-tui gemini goose
+                  grok hermes kimi kiro mcode omp opencode pi pig qoder'''.split())
 
 
 def replace_file(path, data):
@@ -25,13 +27,24 @@ def apply_icons(home=HOME):
         raise ValueError('programs.json 是符号链接，请先核对配置位置')
     before = table.read_bytes() if table.exists() else None
     data = json.loads(before) if before is not None else {}
+    if not isinstance(data,dict) or not isinstance(data.get('programs',{}),dict):
+        raise ValueError('programs.json 及 programs 必须为对象')
     programs = data.setdefault('programs', {})
+    if not all(isinstance(entry,dict) for entry in programs.values()):
+        raise ValueError('programs 中的程序配置必须为对象')
+    sources = sorted((ROOT/ICONS).glob('*.svg'))
+    missing = REQUIRED.difference(src.stem for src in sources)
+    if missing:
+        raise FileNotFoundError('缺少 Studio 图标 ' + ', '.join(sorted(missing)))
+    images = {src:src.read_bytes() for src in sources}
+    if any(not raw.strip() for raw in images.values()):
+        raise ValueError('Studio 图标文件为空')
     folder = home/ICONS
     folder.mkdir(parents=True, exist_ok=True)
-    for src in sorted((ROOT/ICONS).glob('*.svg')):
+    for src, raw in images.items():
         dest = folder/src.name
-        if not dest.is_file() or src.read_bytes()!=dest.read_bytes():
-            replace_file(dest, src.read_bytes())
+        if not dest.is_file() or raw!=dest.read_bytes():
+            replace_file(dest, raw)
         entry = programs.setdefault(src.stem, {})
         entry.update(icon=str(ICONS/src.name), tint=True)
 

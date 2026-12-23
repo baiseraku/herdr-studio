@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from transfer_io import chunks, digest, publish, TransferError
-from private_names import PRIVATE
+from private_names import private_path
 
 FERRET_LIMIT = 100 * 1024 * 1024
 HC_LIMIT = 8 * 1024 * 1024 - 32
@@ -18,8 +18,7 @@ ENDPOINT = Path(__file__).with_name("transfer_io.py")
 
 def upload_data(source, limit):
     actual = source.resolve(strict=True)
-    if any(PRIVATE.search(p) or p in (".ssh", ".aws", ".gnupg", ".kube")
-           for p in actual.parts) or actual.suffix.lower() in (".pem", ".key", ".p12", ".pfx"):
+    if private_path(source) or private_path(actual):
         raise TransferError("不上传敏感文件")
     return b"".join(chunks(source, limit))
 

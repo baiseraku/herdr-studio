@@ -23,6 +23,11 @@ const diff=name=>readDiff(file(name),null);
 const {read,display,prepareEditor}=new Function("readDiff","diffView","theme",
   src("preview")+";return {read,display,prepareEditor}")(readDiff,d=>d.data.patch,()=>({}));
 async function test(){
+  const boundary="中".repeat(2796200)+"📄📄";
+  assert.equal(Buffer.byteLength(boundary),8*1024*1024);
+  assert.throws(()=>parsePatch(boundary),/8 MiB/);
+  assert.throws(()=>parsePatch("a".repeat(8*1024*1024)),/8 MiB/);
+  assert.throws(()=>parsePatch(boundary.slice(0,-2)),/不完整/);
   write("a.md","---\n标题\n");
   assert.match((await diff("a.md")).notice,/工作区/);
   git("init","-q");
@@ -42,6 +47,18 @@ async function test(){
   git("add","-A");
   git("-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","base");
   assert.match((await diff("a.md")).notice,/相同/);
+  git("rm","--cached","--","a.md");
+  assert.match((await diff("a.md")).notice,/相同/);
+  write("a.md","---\n新标题\n");
+  const cached=await diff("a.md");
+  assert.equal(cached.patch.added,1);assert.equal(cached.patch.removed,1);
+  assert.equal(git("ls-files","a.md"),"");
+  // Construct the staged entries of an unmerged UD path directly.
+  const blob=git("rev-parse","HEAD:a.md").trim();
+  const ud=spawnSync("git",["update-index","--index-info"],{cwd:root,env,
+    input:"100644 "+blob+" 1\ta.md\n100644 "+blob+" 2\ta.md\n"});
+  assert.equal(ud.status,0);assert.match((await diff("a.md")).notice,/冲突/);
+  git("restore","--source=HEAD","--staged","--worktree","--","a.md");
   write(md,content("++ after","旧"));
   git("add","--",md);
   write(md,content("++ after","新"));

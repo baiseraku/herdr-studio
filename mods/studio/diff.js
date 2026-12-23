@@ -22,14 +22,36 @@ export async function readDiff(path,on) {
   }
   const head=await git(["rev-parse","--verify","--quiet","HEAD^{commit}"]);
   if(head.code!==0 && head.code!==1) throw Error(head.stderr||"无法读取 HEAD");
-  if(head.code===0) {
-    const result=await git(["diff",...options,head.stdout.trim(),"--",name]);
-    if(result.code!==0) throw Error(result.stderr||"Git 比较失败");
-    if(result.stdout) return parsePatch(result.stdout,"HEAD → 工作区");
-  }
-  const index=await git(["ls-files","--cached","-z","--",name]);
+  const index=await git(["ls-files","--stage","-z","--",name]);
   if(index.code!==0) throw Error(index.stderr||"无法检查跟踪状态");
-  if(index.stdout && head.code===0) return {notice:"当前文件与 HEAD 相同"};
+  if(index.stdout.split("\0").some(row=>/^\d+ [a-f0-9]+ [123]\t/.test(row)))
+    return {notice:"有未解决的合并冲突，请在工作区处理"};
+  if(head.code===0) {
+    const oid=head.stdout.trim();
+    const args=["diff",...options,oid,"--",name];
+    let result;
+    if(index.stdout) result=await git(args);
+    else {
+      const base=await git(["ls-tree","-z",oid,"--",name]);
+      if(base.code!==0) throw Error("无法检查原版本");
+      if(base.stdout) {
+        // rm --cached leaves a file on disk. Compare against a disposable
+        // HEAD index so Git still applies its normal text and mode rules.
+        const script=[
+          'tmp=$(mktemp -d) || exit 1',
+          'trap \'rm -f "$tmp/index" "$tmp/index.lock"; rmdir "$tmp"\' EXIT',
+          'GIT_INDEX_FILE="$tmp/index" git -c core.hooksPath=/dev/null -c core.fsmonitor=false read-tree "$1" || exit 1',
+          'shift', 'GIT_INDEX_FILE="$tmp/index" git "$@"'
+        ].join("\n");
+        result=await exec("sh",["-c",script,"studio",oid,...readOnly,...args],{cwd,on});
+      }
+    }
+    if(result) {
+      if(result.code!==0) throw Error(result.stderr||"Git 比较失败");
+      if(result.stdout && result.stdout!=="\0") return parsePatch(result.stdout,"HEAD → 工作区");
+      return {notice:"当前文件与 HEAD 相同"};
+    }
+  }
   if(!index.stdout) {
     const ignored=await git(["ls-files","--others","--ignored","--exclude-standard","-z","--",name]);
     if(ignored.code!==0) throw Error(ignored.stderr||"无法检查忽略规则");
@@ -43,7 +65,23 @@ export async function readDiff(path,on) {
   return parsePatch(result.stdout,head.code===1?"首次提交前 · 新文件":"未跟踪 · 新文件");
 }
 
+// Herdr returns success even when it clips stdout at exactly 8 MiB.
+// Count UTF-8 bytes only for patches large enough to reach that boundary.
+function atOutputLimit(text) {
+  const limit=8*1024*1024;
+  let bytes=text.length;
+  if(bytes*3<limit) return false;
+  for(let i=0;i<text.length && bytes<limit;i++) {
+    const code=text.charCodeAt(i);
+    if(code<128) continue;
+    // Each half of a surrogate pair accounts for two UTF-8 bytes.
+    bytes+=code<2048 || (code>=0xd800 && code<=0xdfff)?1:2;
+  }
+  return bytes>=limit;
+}
+
 export function parsePatch(output,label) {
+  if(atOutputLimit(output)) throw Error("差异达到 8 MiB 输出上限，无法确认完整性，请在终端查看");
   const split=output.indexOf("\0\0");
   const stat=/^(\d+|-)\t(\d+|-)\t/.exec(output);
   if(split<0 || !stat || !output.endsWith("\n")) throw Error(incomplete);

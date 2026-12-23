@@ -1,67 +1,183 @@
 import { div } from "gpui-kit";
-import { layout, nextCommand, run, settings, checking } from "herdr";
+import { v_flex } from "gpui-base";
+import { checking, layout, layoutOptions, nextCommand, run, settings, shared, setShared, theme } from "herdr";
+import { icon } from "./ui.js";
+import { selectCard } from "./focus.js";
 
-// Keep the transition on the always-visible footer, even when the sidebar is closed.
-const target={id:"preview"};
-const node=()=>layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview");
+// Measure the space left for the two cards, excluding the workspace sidebar.
+// Use different entry/exit widths so small resize events don't flip the layout.
+const key="studio.compact", railWidth=44;
 export let moving=false;
-
-function finish(view) {
-  const move=view.move;
-  if(!move) return;
+let owner;
+export function stopMotion(view) {
   view.move=null;
-  moving=false;
-  if(!move.open) run("layout.hide",target);
-  run("layout.resize",{...target,...move.original});
+  if(owner===view) {
+    moving=false;
+    owner=null;
+  }
+}
+const resize=(id,size)=>run("layout.resize",{id,...size});
+const show=(id,visible)=>run(visible?"layout.show":"layout.hide",{id});
+
+export function rail(terminal) {
+  const t=theme(),title=terminal?"终端":"预览";
+  return v_flex().id("open-"+(terminal?"terminal":"preview")).size_full()
+    .items_center().justify_center().gap(9).rounded(11).cursor_pointer()
+    .text_size(12).font_medium().text_color(t.muted)
+    .hover(x=>x.bg(t.hover).text_color(t.accent))
+    .tooltip("展开"+title).accessibility_label("展开"+title)
+    .on_click((_,cx)=>{cx.stop_propagation();run(terminal?"studio.open-terminal":"studio.open-preview");})
+    .child(icon(terminal?"terminal":"folder",16))
+    .children([...title].map(c=>div().child(c)))
+    .child(icon(terminal?"chevron-left":"chevron-right",14));
+}
+
+function measure() {
+  const area=layout()?.children?.find(n=>n.id==="workspace");
+  if(!area) return;
+  const [sidebar,panel,main,strip]=area.children;
+  const width=window.viewport_size().width/(settings().zoom||1);
+  const free=width-2*area.padding[1]-(sidebar.hidden?0:sidebar.size.px)
+    -(sidebar.hidden?1:2)*(area.gap+area.divider.width);
+  return {free:Math.round(free),panel,main,strip,area};
+}
+
+function wideWidth({free,main},saved) {
+  if(saved.hidden) return 24;
+  const weight=saved.size.weight||10;
+  const split=saved.size.px??(main.size.px!=null?free-main.size.px:
+    free*weight/(weight+(main.size.weight||10)));
+  return Math.max(24,Math.min(Math.round(split),free-main.min));
+}
+
+// Swap the native terminal for a separate view below its minimum width.
+// Never resize a running terminal to the width of the strip.
+function place(frame,px) {
+  const {main,strip,free,panel}=frame;
+  const collapsed=!!strip && px>railWidth && free-px<main.min;
+  if(collapsed && !main.hidden) show("main",false);
+  if(strip && !!strip.hidden===collapsed) show(strip.id,collapsed);
+  if(!collapsed && main.hidden) show("main",true);
+  if(panel.size.px!==px) resize("preview",{px});
+  if(panel.hidden) show("preview",true);
+}
+
+function target(frame,mode) {
+  return mode.active==="terminal"?railWidth:Math.max(railWidth,frame.free-railWidth);
+}
+
+function settle(view,frame,mode,cx) {
+  if(mode.active) {
+    place(frame,target(frame,mode));
+    selectCard(view,mode.active,cx);
+  } else {
+    if(frame.strip && !frame.strip.hidden) show(frame.strip.id,false);
+    if(frame.main.hidden) show("main",true);
+    if(mode.hidden!==!!frame.panel.hidden) show("preview",!mode.hidden);
+    resize("preview",mode.size);
+    if(shared(key)) setShared(key,null);
+  }
+  stopMotion(view);
+  cx.notify();
+}
+
+function animate(view,frame,mode,cx) {
+  const {panel}=frame;
+  const start=panel.hidden?24:panel.size.px??wideWidth(frame,panel);
+  const move=view.move={...mode};
+  owner=view;
+  moving=true;
+  if(mode.active) setShared(key,mode);
+  const began=Date.now();
+  cx.spawn(async cx=>{
+    try {
+      while(!view.closed && move===view.move) {
+        const current=measure();
+        if(!current) break;
+        const end=mode.active?target(current,mode):wideWidth(current,mode);
+        const progress=Math.min(1,(Date.now()-began)/240);
+        if(progress>=1 || start===end) {
+          settle(view,current,mode,cx);
+          return;
+        }
+        const fraction=(1-Math.cos(progress*Math.PI))/2;
+        const px=Math.round(start+(end-start)*fraction);
+        place(current,Math.max(24,Math.min(current.free-railWidth,px)));
+        await cx.sleep(16);
+      }
+    } finally {
+      if(view.move===move) stopMotion(view);
+    }
+  });
+}
+
+function adapt(view,cx,action) {
+  const frame=measure();
+  if(!frame || view.closed) return;
+  const {panel,free,strip}=frame;
+  const saved=shared(key);
+  const original=saved||view.move||{size:panel.size,hidden:!!panel.hidden};
+  const narrow=strip && free<(saved?790:740);
+  if(narrow) {
+    const active=action==="toggle"?(saved?.active==="preview"?"terminal":"preview"):
+      action||saved?.active||"terminal";
+    if(!saved || saved.active!==active || (view.move && !view.move.active)) {
+      animate(view,frame,{size:original.size,hidden:original.hidden,active},cx);
+    } else if(!view.move) settle(view,frame,saved,cx);
+  } else if(saved) {
+    if(!view.move || view.move.active) animate(view,frame,{size:saved.size,hidden:saved.hidden},cx);
+  } else if(action==="toggle" || (action==="preview" && original.hidden)) {
+    animate(view,frame,{size:original.size,hidden:!original.hidden},cx);
+  }
 }
 
 export function startMotion(view,cx) {
   if(checking()) return;
   cx.spawn(async cx=>{
-    for(;;) {
+    while(!view.closed) {
       const command=await nextCommand();
-      if(command!=="preview") continue;
-      const panel=node();
-      if(!panel) continue;
-      if(view.move) {
-        view.move.open=!view.move.open;
-      } else {
-        const open=!!panel.hidden;
-        const area=layout().children.find(n=>n.id==="workspace");
-        const [sidebar,,main]=area.children;
-        const zoom=settings().zoom||1;
-        const free=window.viewport_size().width/zoom-2*area.padding[1]
-          -(sidebar.hidden?0:sidebar.size.px)-(sidebar.hidden?1:2)*(area.gap+area.divider.width);
-        const weight=panel.size.weight||10;
-        const full=panel.size.px??(main.size.px!=null?free-main.size.px:
-          free*weight/(weight+(main.size.weight||10)));
-        view.move={original:panel.size,open,full:Math.min(full,free-main.min)};
-        moving=true;
-        if(open) {
-          run("layout.resize",{...target,px:24});
-          run("layout.show",target);
-        }
-      }
-      cx.notify();
+      if(command==="preview") adapt(view,cx,"toggle");
+      if(command==="open-preview") adapt(view,cx,"preview");
+      if(command==="open-terminal") adapt(view,cx,"terminal");
     }
   });
 }
 
-export function transition(view) {
-  const open=view.move?.open ?? !node()?.hidden;
-  return div().id("preview-motion").absolute().left(0).top(0).h(1).w(open?101:1)
-    .transition("width",{duration:230,easing:"ease-in-out"})
-    .on_size_change((size,cx)=>{
-      const move=view.move;
-      if(!move) return;
-      const fraction=Math.max(0,Math.min(1,(size.width/(settings().zoom||1)-1)/100));
-      const px=Math.max(24,Math.round(move.full*fraction));
-      if(move.open ? fraction>=0.995 : fraction<=0.005) {
-        finish(view);
-        cx.notify();
-      } else if(px!==move.last) {
-        move.last=px;
-        run("layout.resize",{...target,px});
-      }
-    });
+// The workspace clips the bottom of its native shadow. Paint only the
+// missing part in the footer, behind its controls, using the same geometry.
+function shadowTail(frame) {
+  const clip=div().absolute().inset_0().overflow_hidden();
+  if(!frame) return clip;
+  const {area,free,panel,main}=frame;
+  const preview=layoutOptions().card_shadow==="preview";
+  if(preview?panel.hidden:main.hidden) return clip;
+  const [gap,right]=area.padding;
+  const split=panel.hidden?0:panel.size.px??wideWidth(frame,panel);
+  const width=preview?split:free-split+(panel.hidden?area.gap+area.divider.width:0);
+  const offset=preview?right+free-split+area.gap+area.divider.width:right;
+  const radius=preview?panel.radius:main.radius;
+  return clip.child(div().absolute().right(offset).top(-48-gap).w(Math.max(0,width)).h(48)
+    .rounded(radius).bg(theme().surface).shadow_lg());
+}
+
+// The footer stays mounted while the terminal and preview exchange places.
+export function transition(view,cx) {
+  if(checking()) return div();
+  const frame=measure();
+  if(!frame) return div();
+  // Ignore our own intermediate widths. A change of available space must
+  // still be handled even if the next animation frame is already queued.
+  const {free,panel,main,strip}=frame;
+  const stamp=view.move?String(free):[free,panel.size.px,panel.hidden,main.hidden,strip?.hidden].join("/");
+  if(view.measurement!==stamp) {
+    view.measurement=stamp;
+    if(!view.move || view.free!==free) {
+      view.free=free;
+      cx.spawn(async cx=>{
+        await cx.sleep(1);
+        if(view.measurement===stamp) adapt(view,cx);
+      });
+    }
+  }
+  return shadowTail(frame);
 }

@@ -153,6 +153,24 @@
               "min": 90
             }
           ]
+        },
+        {
+          "id": "terminal-rail",
+          "type": "block",
+          "hidden": true,
+          "content": {
+            "mod": "studio",
+            "props": {
+              "part": "terminal-rail"
+            }
+          },
+          "size": {
+            "weight": 10
+          },
+          "min": 40,
+          "radius": 16,
+          "background": "surface",
+          "padding": 5
         }
       ],
       "divider": {

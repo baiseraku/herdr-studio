@@ -1,5 +1,7 @@
 """Exercise the real shell quoting and Git commands without contacting a server."""
 import os
+import json
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -52,6 +54,8 @@ class MirrorGit(unittest.TestCase):
 
     def execute(self,ws,command,timeout,max_output):
         self.assertIs(ws,self.ws)
+        if json.loads(shlex.split(command)[-1])['op']=='review':
+            self.assertGreater(timeout,4*8+28)
         run = subprocess.run(['/bin/sh','-c',command],cwd=self.root,capture_output=True,
                              text=True,timeout=timeout)
         self.assertEqual(run.returncode,0,run.stderr)
@@ -67,6 +71,72 @@ class MirrorGit(unittest.TestCase):
 
     def topic(self,info):
         return self.switch(info,name='topic',ref='refs/heads/topic',oid=self.git('rev-parse','topic'))
+
+    def review(self,**query):
+        info=git_mirror.request(self.local,dict(op='review',choice='project',query=query))
+        self.assertIn('review',info,info.get('error'))
+        return info['review']
+
+    def test_review(self):
+        base=self.git('rev-parse','HEAD')
+        (self.repo/'doc').write_text('index\n')
+        self.git('add','doc')
+        (self.repo/'doc').write_text('working\n')
+        (self.repo/'新增 文件.md').write_text('# Title\n')
+        (self.repo/'.env').write_text('placeholder')
+        data=self.review()
+        self.assertEqual(data['warnings'],[])
+        self.assertEqual(data['commits'][0]['sha'],base)
+        self.assertEqual(data['index'][0]['added'],1)
+        self.assertEqual(data['work'][0]['removed'],1)
+        self.assertIn('+working',self.review(file=data['work'][0])['output'])
+        self.assertIn('+index',self.review(file=data['index'][0])['output'])
+        files={r['path']:r for r in data['new']}
+        self.assertIn('+# Title',self.review(file=files['新增 文件.md'])['output'])
+        self.assertIn('敏感',self.review(file=files['.env'])['error'])
+        self.assertIn('error',self.review(file=dict(group='new',path='../doc',kind='?')))
+        first=self.review(sha=base)['files']
+        self.assertEqual({r['kind'] for r in first},{'A'})
+        row=next(f for f in first if f['path']=='doc')
+        self.assertIn('+base',self.review(sha=base,file=row)['output'])
+        self.assertIn('提交编号无效',self.review(sha='--help')['error'])
+        self.assertEqual(self.git('rev-parse','HEAD'),base)
+        self.assertEqual(self.git('show',':doc'),'index')
+
+    def test_shallow(self):
+        import git_history
+        clone = self.root/'shallow'
+        self.git('switch','topic')
+        self.git('clone','-q','--depth','1',self.repo.as_uri(),str(clone))
+        sha = self.git('rev-parse','HEAD')
+        result=git_history.review(clone,dict(sha=sha),sha)
+        self.assertIn('父提交',result['error'])
+
+    def test_large_review(self):
+        import git_history
+        warnings=[]
+        rows=[dict(path='中文文档'*20,kind='?',group='new')]*5000
+        shown=git_history.limit_rows(rows,'未跟踪',warnings)
+        self.assertLess(len(shown),len(rows))
+        self.assertGreater(len(shown),0)
+        self.assertIn(str(len(shown)),warnings[0])
+        with patch.object(git_history,'changed',return_value=rows):
+            result=git_history.review(self.repo,dict(sha='x'),'x')
+        self.assertEqual(result['files'],shown)
+        self.assertIn('提交',result['warnings'][0])
+
+    def test_rename_delete_binary(self):
+        self.git('mv','doc','renamed.md')
+        (self.repo/'binary').write_bytes(b'\0bin')
+        self.git('add','binary')
+        (self.repo/'.gitignore').unlink()
+        data=self.review()
+        rename=next(r for r in data['index'] if r['kind']=='R')
+        self.assertEqual(rename['old'],'doc')
+        self.assertIn('rename to renamed.md',self.review(file=rename)['output'])
+        self.assertEqual(data['work'][0]['kind'],'D')
+        binary=next(r for r in data['index'] if r['path']=='binary')
+        self.assertIn('Binary files',self.review(file=binary)['output'])
 
     def test_scope(self):
         (self.root/'escape').symlink_to(self.local)

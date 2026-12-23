@@ -6,12 +6,18 @@ import { icon } from "./ui.js";
 
 export const tabHeight=44;
 
+export function createPair(root,on,terminal) {
+  const make=()=>({root,localRoot:root,on,dir:root,recent:[],browse:true});
+  return {mine:make(),remote:on?make():null,changes:{changes:true,browse:true},
+    terminal,root,active:on?"remote":"mine",auto:true};
+}
+
 export function sources(view) {
   const pair=view.pair,t=theme();
   const items=[
     ["mine","folder","本地",pair.mine.on?"原生远程会话仅提供远程文件":"浏览本机文件和镜像缓存",!pair.mine.on],
     ["remote","globe","远程",pair.remote?"浏览远程目录":pair.mine.discovering?"正在识别镜像":pair.mine.detectError||"点击重新识别 Ferret 镜像",!!pair.remote || !!pair.mine.detectError],
-    ["agent","bot","编辑",pair.pending?.file||pair.agent.path||"跟随 Agent 修改的文件",true]
+    ["changes","git-compare","变更","工作区变更与版本历史",true]
   ];
   const active=items.findIndex(item=>item[0]===pair.active);
   const selection=pair.slide?.index??active;
@@ -22,8 +28,7 @@ export function sources(view) {
       .gap(5).text_size(13).font_medium().tooltip(tip).accessibility_label(label)
       .when(enabled,x=>x.cursor_pointer().hover(x=>x.text_color(t.accent)))
       .text_color(selection===i?t.foreground:enabled?t.muted:t.dim)
-      .when(part>=66,x=>x.child(icon(glyph,14))).child(label)
-      .when(key==="agent" && !!pair.pending,x=>x.child(div().size(6).rounded_full().bg(t.accent))));
+      .when(part>=66,x=>x.child(icon(glyph,14))).child(label));
   // Capture the pointer on the track; the thumb can slide without loading files mid-drag.
   const index=e=>Math.max(0,Math.min(2,Math.floor(3*e.local_position.x/e.bounds.width)));
   const track=h_flex().id("source-track").relative().h(32).flex_1().p(3).rounded(10).bg(t.chrome)

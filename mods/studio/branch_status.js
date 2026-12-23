@@ -61,8 +61,10 @@ export function syncMirrorGit(view,cx) {
 
 export function startGit(view,cx) {
   if(checking()) return;
-  cx.timer.every(15000,cx=>{
-    if(!view.closed && host()?.visible!==false && !view.loadingGit) watchGit(view,cx,true);
+  view.gitTimer=cx.timer.every(15000,cx=>{
+    if(view.closed) return;
+    if(host()?.visible===false) view.gitVisible=false;
+    else if(!view.loadingGit) watchGit(view,cx,true);
   });
 }
 

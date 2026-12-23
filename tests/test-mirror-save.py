@@ -3,6 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0,str(Path('mods/studio').resolve()))
+import ferret_fixture
+ferret_fixture.setup()
 import mirror as m
 from remote_mcp import remote_helper as helper
 import commit_text
@@ -36,13 +38,10 @@ with tempfile.TemporaryDirectory(dir=Path('.cache').resolve()) as work:
             (d/'modified').write_bytes(after)
             try: return call('save',d)
             finally: assert not d.exists()
-        def confirm(when):
-            records=json.dumps([[when,path.name,[105,0]],[when,'token.json',[120,1]]])
-            return m.request('confirm',work,records,ws.id,m.remote_save.identity(ws))['confirmed']
-        # Hidden temporary directories are normally excluded by the follow filter.
-        with patch.object(m,'safe_name',lambda p:p.name==path.name):
-            assert confirm(0)[0][1]==str(path)
-            assert not confirm(path.stat().st_mtime_ns//1000000+1000)
+        for name in ('token.json','.netrc','id_dsa'):
+            try: call('stage',file=root/name)
+            except m.PreviewError: pass
+            else: raise AssertionError(name)
         assert save(b'old','新的内容'.encode())['saved']
         assert path.read_text()=='新的内容' and path.stat().st_mode&0o777==0o640
         assert Path(call('get')['file']).read_text()=='新的内容'

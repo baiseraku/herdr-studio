@@ -71,11 +71,13 @@ export function display(d,width) {
   return Editor.new(d.editor).font_family(settings().font_family).text_size(13).flex_1().min_h(0);
 }
 
+export const previewText=({text,cut})=>text+(cut?"\n… 已截断":"");
+
 export function prepareEditor(d) {
   if(d.diff) return;
-  const {text,cut}=d.data;
+  const {text}=d.data;
   if(text===undefined || (!d.raw && rich.test(d.path))) return;
-  if(!d.editor) d.editor=createEditor(d,text+(cut?"\n… 已截断":""),true);
+  if(!d.editor) d.editor=createEditor(d,previewText(d.data),true);
 }
 
 export function createEditor(d,value,readonly) {

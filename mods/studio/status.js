@@ -85,7 +85,7 @@ function refresh(view,cx) {
   cx.notify();
   cx.spawn(async cx=>{
     try { view.quota=await readCards(); }
-    finally { view.busy=false;cx.notify(); }
+    finally { view.busy=false;if(!view.closed) cx.notify(); }
   });
 }
 export function startStatus(view,cx) {
@@ -93,7 +93,9 @@ export function startStatus(view,cx) {
   refresh(view,cx);
   watchLid(view,cx);
   startGit(view,cx);
-  cx.timer.every(30000,cx=>{if(host()?.visible!==false) refresh(view,cx);});
+  view.quotaTimer=cx.timer.every(30000,cx=>{
+    if(!view.closed && host()?.visible!==false) refresh(view,cx);
+  });
 }
 
 // The 36 pt bar leaves 5 pt above and below every hit target.

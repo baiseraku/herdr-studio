@@ -1,6 +1,8 @@
 """Build first, then install only the versioned Studio layout, themes and helpers."""
 import json
 import os
+import re
+from uuid import uuid4
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,7 +17,9 @@ ICON = Path('/Applications/Herdr.app/Contents/Resources/Herdr.icns')
 def build_tool(name, inputs):
     target = BUILD/name
     if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in inputs):
-        subprocess.run(['swiftc', *inputs, '-o', target], check=True)
+        cache = ROOT/'.cache/swift'
+        cache.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['swiftc', '-module-cache-path', cache, *inputs, '-o', target], check=True)
     return target
 
 
@@ -70,17 +74,77 @@ def install(home=HOME, icon=ICON):
             files[module/path.name] = path
     for path in [logo,*tools]:
         files[module/path.name] = path
-    # Replace executables safely even when the previous version is running.
-    for relative, src in files.items():
-        dest = home/relative
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        if dest.is_file() and dest.read_bytes()==src.read_bytes() and (src not in tools or os.access(dest,os.X_OK)):
+    return deploy(home, files, tools)
+
+
+def deploy(home, files, tools=()):
+    """Stage and back up the entire change set before publishing any file."""
+    module = Path('mods/studio')
+    required = {module/name for name in ('main.js','changes.js','git_history.py',
+                'git_worker.py','git_mirror.py','private_names.py')}
+    for relative, source in files.items():
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        if relative.parent == module and relative.suffix == '.js':
+            for name in re.findall(r'from ["\']\./([^"\']+)["\']', source.read_text()):
+                required.add(module/name)
+    missing = required.difference(files)
+    if missing:
+        raise FileNotFoundError('Studio 缺少安装文件 '+', '.join(map(str,sorted(missing))))
+    changes = {}
+    for rel, src in files.items():
+        dest = home/rel
+        if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+            raise ValueError(f'目标不是普通文件 {dest}')
+        if not dest.resolve().is_relative_to(home.resolve()):
+            raise ValueError(f'目标在安装目录外 {dest}')
+        if dest.exists() and dest.read_bytes()==src.read_bytes() and (src not in tools or os.access(dest,os.X_OK)):
             continue
-        with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
-            staged = Path(folder)/dest.name
-            shutil.copy2(src, staged)
-            os.replace(staged, dest)
+        changes[rel] = dest.exists()
+    if not changes:
+        return None
+
+    backup = home/'backups'/('studio-install-'+uuid4().hex)
+    with tempfile.TemporaryDirectory(dir=home, prefix='.studio-') as temp:
+        staging = Path(temp)
+        for rel, existed in changes.items():
+            staged = staging/rel
+            staged.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(files[rel], staged)
+            if existed:
+                original = backup/rel
+                original.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+                shutil.copy2(home/rel, original)
+
+        published = []
+        try:
+            # Load imported modules before their entry point, layout last.
+            for rel in sorted(changes,key=lambda p:(p.parts[0]=='layouts',p.name=='main.js')):
+                dest = home/rel
+                dest.parent.mkdir(exist_ok=True,parents=True)
+                if (dest.is_symlink() or dest.exists()!=changes[rel] or
+                        (changes[rel] and dest.read_bytes()!=(backup/rel).read_bytes())):
+                    raise RuntimeError(f'安装期间文件已变化 {dest}')
+                os.replace(staging/rel, dest)
+                published.append(rel)
+        except BaseException as exc:
+            failed = []
+            for rel in reversed(published):
+                try:
+                    if changes[rel]:
+                        shutil.copy2(backup/rel, staging/rel)
+                        os.replace(staging/rel, home/rel)
+                    else:
+                        (home/rel).unlink(missing_ok=True)
+                except OSError:
+                    failed.append(str(rel))
+            if failed:
+                raise RuntimeError(f'回滚未完成 {failed}，请检查 {backup}') from exc
+            raise
+    return backup if backup.is_dir() else None
 
 
 if __name__ == '__main__':
-    install()
+    saved = install()
+    if saved:
+        print('安装前的文件已备份到', saved)
