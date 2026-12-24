@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:10:50 +08:00**
+最后更新 **2026-12-25 01:14:25 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 01:14:25 +08:00** main 已从 180c5f9 快进合并 fix/per-agent-branches 至 2709e7c，并运行 `python3 -B install.py` 热更新。未推送。接手先执行 `herdr-app status` 核对 Studio 和 errors。已运行的 Agent 保持原工作目录，切换右下角分支后可用「复制路径」告知 Agent。
 
 - **2026-12-25 01:10:50 +08:00** 修复已通过自动化验证，未安装到运行中的 Studio，未合并或推送。接手在本工作树执行 `node tests/worktrees.cjs`。用法见 [切换 Git 分支](README.md#切换-git-分支)。
 
@@ -16,3 +18,5 @@
 
 - **2026-12-25 01:10:50 +08:00** branch_status.js 按工作区、机器、目录、标签、分屏和终端记住选择。branches.js 对本机及原生远程 Agent 复用或新建工作树，worktrees.js 核对原仓库、目标引用与工作树归属。review.js 和 changes.js 同步显示真实工作树的变更。普通 Shell 和 Ferret 镜像保留原地切换。
 - **2026-12-25 01:10:50 +08:00** `bash tests/run.sh`、`herdr-app check mods/studio` 和 `git diff --check` 通过。日志 log/agent-branches-final.log。临时 Git 仓库实测两个对话、分屏、失效引用、工作树删除恢复、未提交内容保护和远程跟踪。界面点击及原生远程路由为模拟。实窗验证时从同一目录的两条 Agent 对话选择不同分支，来回切换后核对底栏和变更面板。复制路径可告知现有 Agent 工作位置。
+
+- **2026-12-25 01:14:25 +08:00** 合并后全测及源码、安装版 `herdr-app check` 通过。比对 439 个源码、配置和图标文件一致。安装前后 9 工作区、16 标签、7 终端与焦点不变，Studio 未报告错误。证据在 herdr-studio-fix-per-agent-branches 下 log/main-2709e7c.log、log/install-main-2709e7c.log 及 .cache/main-2709e7c/。安装前备份 ~/.config/herdr-app/backups/studio-install-7b0130ae36ce46c6bf0b90bd2b878b53。未在运行中的对话切换分支。
