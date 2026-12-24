@@ -48,7 +48,7 @@ async function mirrorGit(cwd,data) {
   let info;
   try {
     const result=await exec("/usr/bin/python3",["-I","-B",appHome()+"/mods/studio/git_mirror.py",
-      cwd,JSON.stringify(data)],{timeout:write?120000:data.op==="review"?90000:40000});
+      cwd,JSON.stringify(data)],{timeout:write?130000:data.op==="review"?105000:45000});
     if(result.code!==0) throw Error();
     info=JSON.parse(result.stdout);
   } catch {

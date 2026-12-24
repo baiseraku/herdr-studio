@@ -18,7 +18,7 @@ function widget() {
   return node;
 }
 let record={created:100,sleeping:false};
-const api={checking:()=>false,Date:fakeDate,theme:()=>({}),notify:o=>toasts.push(o.title),
+const api={appHome:()=>"/app",checking:()=>false,Date:fakeDate,theme:()=>({}),notify:o=>toasts.push(o.title),
   h_flex:widget,v_flex:widget,div:widget,svg:widget,
   shared:k=>structuredClone(options.get(k)),setShared:(k,v)=>options.set(k,structuredClone(v)),
   run:(cmd,args)=>commands.push([cmd,args]),terminals:()=>core,panes:()=>[panel],
@@ -26,7 +26,7 @@ const api={checking:()=>false,Date:fakeDate,theme:()=>({}),notify:o=>toasts.push
   spaces:()=>[{active:true,tabs:[{id:"a",active}]}],
   exec:async(bin,args)=>{
     assert.equal(bin,"/usr/bin/python3");
-    assert.match(args[2],/Ferret.app.*dormancy.py$/);
+    assert.match(args[2],/mods\/studio\/runtime\/dormancy\.py$/);
     const [mode,id,created]=args.slice(3);
     if(mode!=="scan"){
       requests.push(mode);

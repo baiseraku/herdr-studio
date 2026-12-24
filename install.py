@@ -130,6 +130,10 @@ def install(home=HOME, icon=ICON):
     for path in (ROOT/module).iterdir():
         if path.suffix in ('.py','.js') and path.is_file():
             files[module/path.name] = path
+    for path in (ROOT/module/'runtime').glob('*.py'):
+        files[module/'runtime'/path.name] = path
+    for path in (ROOT/module/'templates').glob('*.md'):
+        files[module/'templates'/path.name] = path
     for path in [logo,*tools]:
         files[module/path.name] = path
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -146,9 +150,13 @@ def deploy(home, files, tools=()):
     """Stage and back up the entire change set before publishing any file."""
     module = Path('mods/studio')
     required = {module/name for name in ('main.js','changes.js','git_history.py',
-                'git_worker.py','git_mirror.py','private_names.py',
+                'git_worker.py','git_mirror.py','private_names.py','ferret_bridge.py',
                 'commit_text.py','mirror.py','remote_save.py',
                 'slides.py','table.py','transfer.py','transfer_io.py')}
+    required.update(module/'runtime'/name for name in (
+        '__init__.py','store.py','helper_options.py','history.py','launcher.py',
+        'agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
+    required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():
         if not source.is_file():
             raise FileNotFoundError(source)

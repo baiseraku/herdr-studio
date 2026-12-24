@@ -122,10 +122,6 @@ Herdr 原生远程终端在对应机器上执行 Git。登记过的 Ferret 镜�
 
 启用期间会临时禁止整机睡眠。电池供电且剩余电量不超过 20%，或 macOS 报告严重过热时，保护会停止。请在通风的桌面上使用，装包前关闭。若其他工具已禁用系统睡眠，Studio 不会接管。若系统异常断电导致设置残留，可用 `pmset -g` 核对 SleepDisabled，确认没有其他工具使用后再执行 `sudo pmset -a disablesleep 0` 恢复。
 
-### 额度
-
-额度每 30 秒读取 Ferret 的只读接口，服务离线时尝试本地 reader.py。点击「刷新」重新读取快照，真正更新额度请在 Ferret 中刷新。绿色表示有效，橙色表示过期或离线，红色表示读取异常，灰色表示读取中。悬停可查看状态和最早采样时间，鼠标停在各家额度上查看具体时间和重置窗口。Antigravity 每组按 5 小时、每周排列。窄窗口可以横向滚动额度区。
-
 ## 快捷操作
 
 点击左上角 Herdr 旁的分栏图标，终端会向左扩展。再次点击按原比例展开预览。也可从命令面板选择「Studio · 显示或隐藏预览」。双击对话重命名，右键打开菜单。通过设置切回 main。
@@ -134,7 +130,7 @@ Herdr 原生远程终端在对应机器上执行 Git。登记过的 Ferret 镜�
 
 需要 macOS、Xcode 命令行工具、Python 3 和安装在 /Applications 的 Herdr。先启动一次 Herdr，确认已安装内置的 menu 模块。安装器会复制该菜单供 Studio 单独使用，继承本机菜单项和快捷键。更新 Herdr 后重新安装 Studio 可同步菜单。Studio 使用仓库内的布局和亮暗主题，不修改 Herdr 默认布局。安装器会编译五个运行时工具，用 Swift 在本机生成静态纹理，并把布局、主题、纹理和插件复制到 ~/.config/herdr-app。
 
-Ferret 镜像和额度功能需要本机安装并配置 [Ferret](https://github.com/baiseraku/ferret)。标注工具使用随仓库提供的 [Ferret 绘图组件](https://github.com/baiseraku/ferret/tree/058f01063d64d360dc4cf14156b38484833b93a2/app/src)，无需开启 Ferret 文件预览。
+Ferret 镜像功能需要本机安装并配置 [Ferret](https://github.com/baiseraku/ferret)，未安装时仅启用本机和 Herdr 原生远程能力。标注工具使用随仓库提供的 [Ferret 绘图组件](https://github.com/baiseraku/ferret/tree/058f01063d64d360dc4cf14156b38484833b93a2/app/src)，无需开启 Ferret 文件预览。
 
     git clone https://github.com/baiseraku/herdr-studio.git
     cd herdr-studio

@@ -7,10 +7,6 @@ const {editable}=api("edit","editable");
 const html={path:"x.html",interactive:true,data:{text:"old"}};
 assert(live(html));assert(!editable(html));assert(!live({...html,draft:{}}));
 syncWeb({s:html,width:180,webSize:{}},{spawn(){assert.fail("narrow preview spawned WebKit")}});
-const {validCards,summary,detail}=api("status","validCards,summary,detail");
-const cards=validCards([null,{}, {id:"codex",windows:[null]},{id:"deepseek",balances:"bad"},
-  {id:"codex",windows:[{kind:"weekly",remainingPercent:42}]}]);
-assert.equal(cards.length,1);assert.match(summary(cards[0]),/42%/);detail(cards[0]);
 let released=0;
 const {prune,hasDraft}=api("sessions","prune,hasDraft");
 const draft={mine:{draft:{}}};
@@ -31,7 +27,7 @@ v.filter={value:()=>""};v.watch=v.list=()=>{};
 v.select({});const original=v.s;
 original.draft={};cwd="/b";v.select({});assert.equal(v.s,original);
 original.draft=null;v.select({});assert.equal(v.s.root,"/b");
-console.log("HTML, quota isolation, retirement and draft retention passed");
+console.log("HTML, retirement and draft retention passed");
 for (const zoom of [1,1.5,2]) {
   const {slot}=api('web','slot',{
     moving:false,host:()=>({visible:true}),settings:()=>({zoom}),
@@ -79,9 +75,9 @@ loading.s={path:"notes.txt",data:{text:"same"},editor:{set_value:v=>shown=v},pag
     await pending;
     assert.deepEqual(view.s.entries,['dfolder','freadme']);
     let cancelled=0;
-    view.gitTimer=view.quotaTimer={cancel:()=>cancelled++};
+    view.gitTimer={cancel:()=>cancelled++};
     view.close();
-    assert.equal(cancelled,2);
+    assert.equal(cancelled,1);
     console.log("Symlink directories excluded and status timers cancelled");
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});
