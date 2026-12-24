@@ -54,11 +54,27 @@ def resume_command(agent, launcher_script, raw_args, sid, cwd, helper_options=No
     return ["/usr/bin/python3", "-I", "-B", str(launcher_script), agent, *args]
 
 
-def enable_keep(address):
+def enable_keep(address, *, attempts=5, delay=0.5, stop=None):
     if not isinstance(address, str) or not re.fullmatch(r"t[0-9a-z]+", address):
         return False
-    try:
-        result = store.rpc("terminal.keep", dict(terminal=address, keep=True), timeout=2)
-        return bool(isinstance(result, dict) and result.get("keep"))
-    except (OSError, ValueError, TypeError, store.StoreError):
-        return False
+    total = max(1, attempts)
+    for attempt in range(total):
+        if stop is not None and stop():
+            return False
+        try:
+            result = store.rpc("terminal.keep", dict(terminal=address, keep=True), timeout=2)
+            if isinstance(result, dict) and result.get("keep"):
+                return True
+        except (OSError, ValueError, TypeError, store.StoreError):
+            pass
+        if attempt + 1 < total:
+            wait_s = delay * (2 ** min(attempt, 2))
+            if stop is None:
+                time.sleep(wait_s)
+            else:
+                deadline = time.monotonic() + wait_s
+                while time.monotonic() < deadline:
+                    if stop():
+                        return False
+                    time.sleep(min(0.05, deadline - time.monotonic()))
+    return False

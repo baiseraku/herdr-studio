@@ -1,5 +1,6 @@
 """Per-terminal model options shared by Herdr dispatch and Studio launchers."""
 import re
+import time
 
 EFFORTS = {
     "codex": ("none", "minimal", "low", "medium", "high", "xhigh"),
@@ -29,14 +30,7 @@ def _label(labels, key):
     return None
 
 
-def template_options(agent, address):
-    from . import store
-    if not address:
-        raise ValueError("缺少 Herdr 终端地址")
-    row = store.hc_get(address)
-    if row.get("address") != address or row.get("template") != agent:
-        raise ValueError("Herdr 模板与终端不匹配")
-    labels = row.get("labels") or {}
+def _options_from_labels(agent, labels):
     raw = {}
     for key in FIELDS:
         val = _label(labels, key)
@@ -50,6 +44,37 @@ def template_options(agent, address):
     if scope is not None:
         settings["mcp_scope"] = scope
     return settings
+
+
+def template_options(agent, address):
+    from . import store
+    if not address:
+        raise ValueError("缺少 Herdr 终端地址")
+    row = store.hc_get(address)
+    if row.get("address") != address or row.get("template") != agent:
+        raise ValueError("Herdr 模板与终端不匹配")
+    return _options_from_labels(agent, row.get("labels") or {})
+
+
+def recover_template_options(agent, address, *, retries=1, delay=0.2):
+    from . import store
+    if not address:
+        return None
+    total = max(1, retries)
+    for attempt in range(total):
+        try:
+            row = store.hc_get(address)
+            if row.get("address") != address or row.get("template") not in (None, agent):
+                return None
+            settings = _options_from_labels(agent, row.get("labels") or {})
+            return settings if (settings or row.get("template") == agent) else None
+        except (ValueError, store.StoreError):
+            return None
+        except OSError:
+            if attempt + 1 >= total:
+                return None
+            time.sleep(delay)
+    return None
 
 
 def arguments(agent, settings):

@@ -48,7 +48,6 @@ class ManagedLauncher:
             STUDIO_INSTANCE_ID=self.instance,
             STUDIO_RUNTIME_CTL=self.ctl,
         )
-        self.env.pop("OSC7577_TOKEN", None)
         if agent == "codex":
             self.env.update(
                 CODEX_HOME=str(self.home),
@@ -293,21 +292,23 @@ class ManagedLauncher:
 
     def _emit_resume_for(self, row, sid):
         try:
-            if not history.saved(dict(row, sessionId=sid)):
-                return
             cmd = osc_resume.resume_command(
                 self.agent, self.entry, self.args, sid,
                 row.get("cwd") or self.cwd, self.helper_options,
             )
             if not cmd:
-                return
+                return True
             marker = (sid, tuple(cmd))
             if marker == self.reported_resume:
-                return
+                return True
+            if not history.saved(dict(row, sessionId=sid)):
+                return False
             if osc_resume.emit(osc_resume.format_osc7577(os.getpid(), cmd, self.osc_token)):
                 self.reported_resume = marker
+                return True
+            return False
         except (OSError, ValueError, TypeError, sqlite3.Error, store.StoreError):
-            pass
+            return False
 
     def _sync_osc_resume(self):
         if not self.osc_token or self.closing:
@@ -330,14 +331,16 @@ class ManagedLauncher:
                 mtime = store.registry_path().stat().st_mtime_ns
                 if mtime == self._reg_mtime:
                     return
-                self._reg_mtime = mtime
                 row = store.lookup_instance(self.instance)
                 sid = row.get("sessionId")
-                if sid:
-                    self._emit_resume_for(row, sid)
+                if not sid or self._emit_resume_for(row, sid):
+                    self._reg_mtime = mtime
+                else:
+                    self._next_resume_check = now + 2.0
         except (OSError, ValueError, TypeError, sqlite3.Error,
                 subprocess.SubprocessError, store.StoreError):
-            pass
+            if self.agent != "agy":
+                self._next_resume_check = now + 2.0
 
     def run(self, args):
         for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -356,7 +359,10 @@ class ManagedLauncher:
                 self.spawn(args, self.cwd)
                 if self.osc_token and self.address:
                     threading.Thread(
-                        target=osc_resume.enable_keep, args=(self.address,), daemon=True,
+                        target=osc_resume.enable_keep,
+                        args=(self.address,),
+                        kwargs={"stop": lambda: self.closing},
+                        daemon=True,
                     ).start()
                 worker = threading.Thread(target=self.listen, args=(server,), daemon=True)
                 worker.start()
