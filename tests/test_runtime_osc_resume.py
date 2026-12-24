@@ -106,24 +106,27 @@ class OscResumeUnitTests(unittest.TestCase):
         self.assertTrue(all(s >= 0 for s in sleeps))
 
     def test_sync_osc_resume_backoff_and_reset(self):
-        inst = launcher.ManagedLauncher("mcode")
-        inst.osc_token = "tok"
-        inst.args = ["--model", "mm"]
-        inst.child = type("FakeChild", (), {"pid": 123, "poll": lambda self: None})()
         sid = "mvs_" + uuid.uuid4().hex
+        row = {"agent": "mcode", "cwd": "/w", "sessionId": sid, "generation": 1}
         mtimes = [100]
         fake_path = type("FakePath", (), {"stat": lambda self: type("St", (), {"st_mtime_ns": mtimes[0]})()})()
         clock = [0.0]
-        with patch.object(launcher.store, "registry_path", return_value=fake_path), \
-             patch.object(launcher.store, "lookup_instance", return_value={"agent": "mcode", "cwd": "/w", "sessionId": sid}), \
+        with tempfile.TemporaryDirectory() as td, \
+             patch.dict(os.environ, {"STUDIO_LAUNCHERS_DIR": td}), \
+             patch.object(launcher.store, "registry_path", return_value=fake_path), \
+             patch.object(launcher.store, "lookup_instance", side_effect=lambda _: dict(row)), \
              patch.object(launcher.history, "saved", return_value=False), \
              patch.object(launcher.time, "monotonic", side_effect=lambda: clock[0]):
-            expected = [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
-            for delay in expected:
+            inst = launcher.ManagedLauncher("mcode")
+            inst.osc_token, inst.args = "tok", ["--model", "mm"]
+            inst.child = type("FakeChild", (), {"pid": 123, "poll": lambda self: None})()
+            for delay in (2.0, 4.0, 8.0, 16.0, 30.0, 30.0):
+                mtimes[0] += 1  # unrelated writes must not reset backoff
                 inst._sync_osc_resume()
                 self.assertEqual(inst._next_resume_check - clock[0], delay)
                 clock[0] = inst._next_resume_check
-            mtimes[0] = 200
+            row["sessionId"] = "mvs_" + uuid.uuid4().hex
+            mtimes[0] += 1
             inst._sync_osc_resume()
             self.assertEqual(inst._next_resume_check - clock[0], 2.0)
 
