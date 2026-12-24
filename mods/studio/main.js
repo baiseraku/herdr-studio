@@ -1,3 +1,4 @@
+import { watchSleep, protectEdits } from "./dormancy.js";
 import { popupFrame } from "./popup.js";
 import { initBranches, branchMenu } from "./branches.js";
 import { syncMirrorGit, watchGit } from "./branch_status.js";
@@ -258,6 +259,7 @@ export default class Studio extends View {
     if(this.s) this.s.drag=null;
     this.closed=true;
     if(this.move) stopMotion(this);
+    this.sleepTimer?.cancel();
     this.gitTimer?.cancel();
     this.quotaTimer?.cancel();
     this.lidControlTimer?.cancel();
@@ -293,6 +295,7 @@ export default class Studio extends View {
     if(props()?.part==="status") {
       watchSpaces(this,cx);
       watchInbox(this,cx);
+      watchSleep(this,cx);
       watchGit(this,cx);
       return div().relative().size_full().child(transition(this,cx)).child(status(this));
     }
@@ -303,6 +306,7 @@ export default class Studio extends View {
     if(props()?.part==="sessions") return sidebar(this);
     if(checking()) return div();
     this.select(cx);
+    protectEdits(this,cx);
     const bar=draftBar(this,checkDisk);
     const documents=documentStrip(this);
     this.extraTop=(bar?32:0)+(documents?stripHeight:0);

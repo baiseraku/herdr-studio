@@ -1,3 +1,4 @@
+import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
 import { frameTheme } from "./frame.js";
 import { inboxList, syncInbox } from "./inbox.js";
 import { addWorkspace, launchWorkspace, pendingSpaces, visibleSpaces } from "./workspaces.js";
@@ -253,6 +254,7 @@ export function sidebar(view) {
   const all=panes(), list=[...pendingSpaces(),...visibleSpaces(spaces(),all)];
   const colors=sidebarColors(pref.dark,t);
   const {tabs,running,conversations}=conversationTree(list,all,terminals());
+  const sleep=sleepRows();
   const current=focused()?.terminal;
   view.focusedHelper=current;
   const rows=[];
@@ -294,19 +296,27 @@ export function sidebar(view) {
       const p=all.find(x=>x.tab===tab.id && x.focused)
         || all.find(x=>x.tab===tab.id && x.program?.agent) || all.find(x=>x.tab===tab.id);
       const active=s.active && tab.active, title=titleOf(p,tab);
-      const detail=[title,p?.program?.name,stateLabel(tab.status)].filter(Boolean).join(" · ");
+      const row=sleep.get(p?.terminal);
+      const detail=[title,p?.program?.name,row?.sleeping?"已休眠":stateLabel(tab.status)].filter(Boolean).join(" · ");
       group.child(h_flex().id(tab.id).h(33).flex_none().items_center().gap(rowGap)
         .pl(indent).pr(tab.status?buttonInset:9)
         .rounded(7).cursor_pointer().when(active,x=>x.bg(colors.selected))
         .hover(x=>x.bg(active?colors.selected:colors.hover)).tooltip(detail+"\n双击重命名，右键管理对话")
         .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id}))
         .on_mouse_down("left",e=>{if(e.click_count===2) run("tab.rename",{id:tab.id});})
+        .on_hover((inside,cx)=>{
+          if(!row) return;
+          if(inside) view.overSleep=row.id;
+          else if(view.overSleep===row.id) view.overSleep=null;
+          cx.notify();
+        })
         .on_click(()=>run("tab.select",{id:tab.id}))
         .child(programIcon(p?.program,16,active?colors.ink:t.muted))
         .child(div().flex_1().min_w(0).truncate().text_color(active?colors.ink:t.foreground)
           .when(active,x=>x.font_medium()).child(title))
-        .when(!!tab.status,x=>x.child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
-          .child(statusMark(t,tab.status)))));
+        .when(!!row || !!tab.status,x=>x.child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
+          .child(row?sleepButton(view,row,t,statusMark(t,tab.status)):statusMark(t,tab.status)))));
+      if(row && view.sleepMenu===row.key && !row.sleeping) group.child(sleepMenu(view,row,t));
       for(const item of tabs.get(tab.id).helpers) {
         group.child(helperRow(view,item,t,colors,indent,buttonInset,actionWidth));
         const pending=view.confirmHelper;
@@ -330,5 +340,6 @@ export function sidebar(view) {
     .child(h_flex().h(42).items_center().px(2)
       .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))
       .child(div().flex_1())
+      .when(sleep.size>0,x=>x.child(autoControl(t,compact)))
       .child(frameAction(t,"help","help",compact?"":"帮助","快捷键与帮助",()=>run("app.help"))));
 }

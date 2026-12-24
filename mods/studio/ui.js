@@ -22,7 +22,7 @@ export const glyphs={
   staticPage:"circle-pause", browser:"external-link", quickLook:"scan-eye", zoomIn:"zoom-in",
   zoomOut:"zoom-out", fit:"maximize", draft:"notebook-pen", cycleDraft:"repeat",
   diff:"file-diff", error:"circle-x", loading:"clock", tunnel:"globe",
-  awake:"moon", quota:"rotate-cw",
+  awake:"moon", pin:"pin", quota:"rotate-cw",
 
   repo:"folder-git", branch:"git-branch", newBranch:"git-branch-plus", commit:"git-commit-horizontal",
   switchRepo:"chevrons-up-down", worktree:"git-fork", newTree:"folder-tree", clean:"circle-check",
