@@ -28,6 +28,15 @@ function statusMark(t,status) {
   return div().size(6).rounded_full().bg(t[status]||t.dim);
 }
 
+function inboxStatus(status,terminal) {
+  // Herdr can mark AGY as seen before the inbox observes the completion.
+  // Only recover a confirmed report, never infer completion from idle.
+  const report=terminal.report;
+  if(status==="idle" && terminal.status==="done" && terminal.reported &&
+    report?.state==="done" && (report.app==="antigravity" || report.app==="agy")) return "done";
+  return status;
+}
+
 // Resolve by terminal address, including the machine prefix. A background
 // helper has no pane. Walk from every pane, including unfocused splits.
 function conversationTree(list,all,core) {
@@ -74,7 +83,8 @@ function conversationTree(list,all,core) {
   running.sort((a,b)=>Number(b.status==="blocked")-Number(a.status==="blocked"));
   for(const [address,entry] of conversations) {
     const k=live.get(address);
-    conversations.set(address,{...entry,created:k.created_ms??null,turn:k.turn??null});
+    const status=inboxStatus(entry.status,k);
+    conversations.set(address,{...entry,status,created:k.created_ms??null,turn:k.turn??null});
   }
   return {tabs,running,conversations};
 }
