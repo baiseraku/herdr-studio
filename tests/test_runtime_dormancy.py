@@ -206,19 +206,37 @@ class RuntimeDormancyTests(unittest.TestCase):
             with self.assertRaises(d.Refused):
                 d.tools_only(24)
         self.assertIsNone(history.resume_args("agy", ["--prompt", "private"], self.sid))
-        # mcode hook install respects enabled=false
+        # mcode hook install replaces legacy Ferret hook, keeps custom entries, respects enabled=false
         root = self.home / ".minimax"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "hooks.json").write_text(json.dumps({"enabled": True, "hooks": {"SessionStart": [
+            {"hooks": [{"type": "command", "command": "/Users/x/.codeisland/codeisland-bridge", "timeout": 5}]},
+            {"hooks": [{"type": "command", "command": "/usr/bin/python3 -I -B /Applications/Ferret.app/Contents/Resources/codex_switch/mcode_session.py", "timeout": 4}]},
+        ]}}))
         script = ROOT / "mods/studio/runtime/session_hook.py"
         self.assertTrue(session_hook.install_mcode(root, script))
+        m_cmds = [h["command"] for e in json.loads((root / "hooks.json").read_text())["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertTrue(any("codeisland-bridge" in c for c in m_cmds))
+        self.assertFalse(any("Ferret.app" in c for c in m_cmds))
+        self.assertTrue(any("session_hook.py --mcode" in c for c in m_cmds))
         self.assertFalse(session_hook.install_mcode(root, script))
         path = root / "hooks.json"
         path.write_text('{"enabled":false}')
         with self.assertRaises(ValueError):
             session_hook.install_mcode(root, script)
         self.assertEqual(path.read_text(), '{"enabled":false}')
-        # codex hook install works cleanly and is idempotent
+        # codex hook install replaces legacy Ferret hook, keeps codeisland-bridge, and is idempotent
         croot = self.home / ".codex"
+        croot.mkdir(parents=True, exist_ok=True)
+        (croot / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [
+            {"hooks": [{"type": "command", "command": "/Users/x/.codeisland/codeisland-bridge --source codex", "timeout": 5}]},
+            {"hooks": [{"type": "command", "command": "/usr/bin/python3 -B /Applications/Ferret.app/Contents/Resources/codex_switch/session_hook.py", "timeout": 5}]},
+        ]}}))
         self.assertTrue(session_hook.install_codex(croot, script))
+        c_cmds = [h["command"] for e in json.loads((croot / "hooks.json").read_text())["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertTrue(any("codeisland-bridge" in c for c in c_cmds))
+        self.assertFalse(any("Ferret.app" in c for c in c_cmds))
+        self.assertTrue(any("session_hook.py --codex" in c for c in c_cmds))
         self.assertFalse(session_hook.install_codex(croot, script))
 
 

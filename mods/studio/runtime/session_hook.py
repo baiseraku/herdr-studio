@@ -53,7 +53,7 @@ def register_mcode(event, pid):
     return 0
 
 
-def _install_hook(root, command, backup_name, *, require_enabled):
+def _install_hook(root, command, backup_name, *, require_enabled, legacy_marker=None):
     path = Path(root) / "hooks.json"
     store.directory(root, private=not Path(root).exists())
     with store.locked(Path(root) / ".studio-hooks.lock", wait=True):
@@ -65,10 +65,28 @@ def _install_hook(root, command, backup_name, *, require_enabled):
             raise ValueError(f"{path} 格式无效")
         hooks = data.setdefault("hooks", {})
         items = hooks.setdefault("SessionStart", [])
+        changed = False
+        if legacy_marker:
+            filtered = []
+            for entry in items:
+                if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+                    filtered.append(entry)
+                    continue
+                kept = [
+                    h for h in entry["hooks"]
+                    if not (isinstance(h, dict) and legacy_marker in str(h.get("command", "")))
+                ]
+                if len(kept) != len(entry["hooks"]):
+                    changed = True
+                if kept:
+                    filtered.append(dict(entry, hooks=kept))
+            items[:] = filtered
         handler = {"type": "command", "command": command, "timeout": 4}
-        if any(handler in entry.get("hooks", []) for entry in items if isinstance(entry, dict)):
+        if not any(handler in entry.get("hooks", []) for entry in items if isinstance(entry, dict)):
+            items.append({"hooks": [handler]})
+            changed = True
+        if not changed:
             return False
-        items.append({"hooks": [handler]})
         if raw is not None:
             backup = Path(root) / backup_name
             if not backup.exists():
@@ -83,14 +101,20 @@ def install_codex(root=None, script=None):
     target = Path(root) if root else store.codex_home_path()
     entry = Path(script) if script else Path(__file__).resolve()
     cmd = f"/usr/bin/python3 -I -B {shlex.quote(str(entry))} --codex"
-    return _install_hook(target, cmd, "hooks.json.before-studio", require_enabled=False)
+    return _install_hook(
+        target, cmd, "hooks.json.before-studio", require_enabled=False,
+        legacy_marker="/Applications/Ferret.app/Contents/Resources/codex_switch/session_hook.py",
+    )
 
 
 def install_mcode(root=None, script=None):
     target = Path(root) if root else Path(history.mcode_runtime(os.environ))
     entry = Path(script) if script else Path(__file__).resolve()
     cmd = f"/usr/bin/python3 -I -B {shlex.quote(str(entry))} --mcode"
-    return _install_hook(target, cmd, "hooks.json.before-studio-sleep", require_enabled=True)
+    return _install_hook(
+        target, cmd, "hooks.json.before-studio-sleep", require_enabled=True,
+        legacy_marker="/Applications/Ferret.app/Contents/Resources/codex_switch/mcode_session.py",
+    )
 
 
 def main(argv=None):
