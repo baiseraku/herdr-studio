@@ -145,7 +145,7 @@ export function changes(view,cx) {
   watchReview(view,cx);
   const s=view.s,info=s.info,t=theme(),repo=info?.repo,detail=s.detail;
   const title=detail?detail.file.path:(info?.choice||(
-    info?.mirror && info.mirror.root===repo?.cwd?s.scope?.name:name(repo?.cwd||s.scope?.cwd||""))||"Git");
+    info?.mirror && info.mirror.root===repo?.cwd?s.scope?.name:name(repo?.origin||repo?.cwd||s.scope?.cwd||""))||"Git");
   const bar=h_flex().h(42).px(12).gap(8).items_center().flex_none().border_b(1).border_color(t.border)
     .when(!!detail,x=>x.child(action("review-back","back","","返回变更和版本历史",()=>{
       back(s);s.resume=true;

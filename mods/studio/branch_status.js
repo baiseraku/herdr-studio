@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { agents, checking, focused, openOverlay, panes, settings, shared, setShared, spaces, window as host } from "herdr";
 import { workspaceFolder } from "./workspaces.js";
 import { icon } from "./ui.js";
-import { locate } from "./git.js";
+import { locateTree as locate } from "./worktrees.js";
 
 export const branchHeight=380;
 const savedKey="studio.gitFolders";
@@ -16,18 +16,24 @@ export function gitScope() {
   if(!cwd) return null;
   const on=space.machine||null;
   const location=JSON.stringify([space.id,on,cwd]);
-  const key=JSON.stringify([location,f?.tab,f?.pane]);
-  // Old folder-wide entries are read-only defaults. A pick belongs to one
-  // terminal, including when multiple panes share the same tab and cwd.
+  const legacy=JSON.stringify([location,f?.tab,f?.pane]);
+  const terminal=f?.shown||f?.terminal||pane?.terminal;
+  const slot=JSON.stringify([space.id,on,cwd,f?.tab,f?.pane,terminal]);
+  // A replacement terminal may inherit the repository, never a linked tree.
   const picks=shared(savedKey)||[];
-  const choice=(picks.find(item=>item.location===key) ||
+  const saved=picks.find(item=>item.location===slot);
+  const choice=(saved || picks.find(item=>item.location===legacy) ||
     picks.find(item=>item.location===location))?.name;
-  return {cwd,on,key,choice,space:space.id,pane:f?.pane,name:space.name,hint:pane?.branch};
+  const tree=saved?.tree;
+  const independent=!!(tree || f?.agent || pane?.app || pane?.status || pane?.program?.agent ||
+    (terminal && !pane?.program?.shell));
+  const key=JSON.stringify([slot,choice,tree?.source,tree?.path,independent]);
+  return {cwd,on,key,slot,choice,tree,independent,space:space.id,pane:f?.pane,name:space.name,hint:pane?.branch};
 }
 
-export function chooseRepo(scope,name) {
-  const others=(shared(savedKey)||[]).filter(item=>item.location!==scope.key);
-  setShared(savedKey,[{location:scope.key,name},...others.slice(0,127)]);
+export function chooseRepo(scope,name,tree) {
+  const others=(shared(savedKey)||[]).filter(item=>item.location!==scope.slot);
+  setShared(savedKey,[{location:scope.slot,name,tree},...others.slice(0,127)]);
 }
 
 export function refreshGit() {
@@ -104,11 +110,12 @@ export function branchButton(view,button,t) {
   const scope=view.gitScope,info=view.gitInfo,repo=info?.repo;
   const label=repo?repo.label:info?.folders?.length?"选择仓库":info?.error?"Git 异常":
     view.loadingGit?"Git…":"无仓库";
-  const path=repo?.cwd||info?.mirror?.root||scope?.cwd||"";
+  const path=repo?.cwd||scope?.tree?.path||info?.mirror?.root||scope?.cwd||"";
   const alias=info?.mirror && info.mirror.root===path?scope?.name:null;
-  const name=info?.choice||alias||path.split(/[\\/]/).filter(Boolean).pop()||"工作区";
+  const name=info?.choice||alias||(repo?.origin||path).split(/[\\/]/).filter(Boolean).pop()||"工作区";
   const narrow=(view.barWidth||1320)<920;
-  const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||repo?.label||"Git 分支"].join(" · ");
+  const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||repo?.label||"Git 分支",
+    scope?.tree?"当前对话的 Git 工作树，Agent 目录不变":""].filter(Boolean).join(" · ");
   return button.max_w(narrow?185:330)
     .px(8).rounded(5).cursor_pointer().hover(x=>x.bg(t.hover))
     .tooltip(tip).accessibility_label("切换 Git 分支 · "+label)
@@ -122,7 +129,7 @@ export function branchButton(view,button,t) {
         y:Math.max(4,anchor.y-(height+8)*zoom)}:"pointer";
       openOverlay({mod:"studio",kind:"popup",frame:"none",at,width,height,props:{part:"branches",key:live.key,head:repo?.head,commit:repo?.commit}});
     })
-    .child(icon(repo && !repo.branch?"commit":"branch",14,repo?t.accent:t.muted))
+    .child(icon(scope?.tree?"worktree":repo && !repo.branch?"commit":"branch",14,repo?t.accent:t.muted))
     .when((view.barWidth||1320)>=700,x=>x
       .child(div().min_w(0).max_w(narrow?55:128).truncate().text_color(t.foreground).child(name))
       .child(div().flex_none().text_color(t.dim).child("｜")))

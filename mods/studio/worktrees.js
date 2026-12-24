@@ -1,5 +1,5 @@
 import { exec } from "herdr";
-import { locate } from "./git.js";
+import { localName, locate } from "./git.js";
 
 const stale="仓库、分支或提交已变化，请重新选择工作树";
 const mirror="Ferret 镜像不能直接作为独立工作树，请在仓库所在机器操作";
@@ -66,9 +66,28 @@ async function identity(at) {
   return common;
 }
 
+// The saved path is a selection, not authority to inspect an arbitrary folder.
+// Resolve it against the original repo every time, including for diff requests.
+export async function locateTree(scope,choice,details=false,binding,query) {
+  const info=await locate(scope,choice,details,binding,query);
+  const tree=scope.tree;
+  if(!tree || choice!==scope.choice) return info;
+  const source=info.repo;
+  const missing="工作树已变化，请在分支菜单点「跟随终端」";
+  if(!source || info.mirror || source.gitDir!==tree.source) throw Error(missing);
+  const list=parseList(await command(source,["worktree","list","--porcelain","-z"]));
+  if(!list.some(t=>!t.disabled && t.path===tree.path)) throw Error(missing);
+  await checkPath(scope,tree.path);
+  const at={cwd:tree.path,on:scope.on};
+  if(await identity(at)!==await identity(source)) throw Error(missing);
+  const target=await locate(at);
+  if(target.mirror || target.repo?.cwd!==tree.path) throw Error(missing);
+  return {...info,repo:{...target.repo,origin:source.cwd}};
+}
+
 export async function readTrees(scope,choice) {
   await checkPath(scope,scope.cwd);
-  const info=await locate(scope,choice);
+  const info=await locateTree(scope,choice);
   if(info.mirror) throw Error(mirror);
   if(!info.repo) return {folders:info.folders||[]};
   const {repo}=info;
@@ -93,29 +112,60 @@ export function newTree(info,name) {
 }
 
 export async function prepareTree(selection,valid) {
-  const {info,path,branch,create}=selection;
+  const {info}=selection;
   const {scope,choice,repo}=info;
   const latest=await readTrees(scope,choice);
   if(!latest.repo || latest.common!==info.common || latest.repo.cwd!==repo.cwd ||
       latest.repo.gitDir!==repo.gitDir || latest.base.oid!==info.base.oid ||
       latest.base.branch!==info.base.branch) throw Error(stale);
+  return checkoutTree(latest,selection,valid);
+}
+
+async function checkoutTree(latest,selection,valid) {
+  const {scope,repo,common,base}=latest;
+  const {path,branch,create,ref}=selection;
   if(!valid()) throw Error("目标工作区已关闭");
   if(create) {
     if(newTree(latest,branch).path!==path) throw Error(stale);
     if(await command(repo,["check-ref-format","--branch",branch])!==branch) throw Error("分支名无效");
     await checkPath(scope,path,true);
+    if(ref) {
+      const expected=(ref.remote?"refs/remotes/":"refs/heads/")+ref.name;
+      if(ref.ref!==expected || await command(repo,["show-ref","--verify","--hash",expected])!==ref.oid)
+        throw Error(stale);
+    }
     if(!valid()) throw Error("目标工作区已关闭");
-    // Pin the exact displayed commit. Neither the source branch nor its
-    // unstaged files are touched. Never retry a write after a lost response.
-    await command(repo,["worktree","add","--no-track","-b",branch,"--",path,info.base.oid],true);
+    // A local branch needs no -b. Passing its short name attaches HEAD.
+    // Tracking a remote ref creates a new local branch in the new tree.
+    const args=ref && !ref.remote?["--",path,branch]:
+      [ref?"--track":"--no-track","-b",branch,"--",path,ref?.ref||base.oid];
+    await command(repo,["worktree","add",...args],true);
   } else {
     const row=latest.trees.find(r=>r.path===path);
     if(!row || row.disabled || row.branch!==branch || row.oid!==selection.oid) throw Error(stale);
   }
   await checkPath(scope,path);
   const at={cwd:path,on:scope.on};
-  if(await identity(at)!==info.common) throw Error(stale);
+  if(await identity(at)!==common) throw Error(stale);
   const current=await command(at,["branch","--show-current"]);
   if(current!==(branch||"")) throw Error(stale);
   return path;
+}
+
+// Resolve the clicked ref to a real checkout. Never switch the source or
+// another conversation's worktree, even when both began in the same folder.
+export async function selectBranchTree(scope,repo,row,currentOid,valid) {
+  const info=await readTrees(scope,scope.choice);
+  if(!info.repo || info.repo.cwd!==repo.cwd || info.repo.gitDir!==repo.gitDir ||
+      info.repo.head!==repo.head || (currentOid && info.base.oid!==currentOid)) throw Error(stale);
+  const branch=localName(row);
+  const existing=info.trees.find(t=>t.branch===branch);
+  if(existing && (row.create || row.remote || existing.oid!==row.oid || row.ref!=="refs/heads/"+branch))
+    throw Error(stale);
+  const selection=existing||newTree(info,branch);
+  if(!existing && !row.create) selection.ref=row;
+  const path=await checkoutTree(info,selection,valid);
+  const origin=repo.origin||repo.cwd;
+  const tree=path===origin?undefined:{path,source:scope.tree?.source||repo.gitDir};
+  return {tree,path,branch,created:selection.create};
 }

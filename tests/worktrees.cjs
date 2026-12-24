@@ -32,8 +32,8 @@ const exec=async (cmd,args,opts)=>{
   assert.equal(opts.on,machine);
   return shell(cmd,args,opts.cwd);
 };
-const gitAPI=bundle(["git"],{exec,appHome:()=>"/test"},"locate");
-const trees=bundle(["worktrees"],{exec,...gitAPI},"readTrees,newTree,prepareTree");
+const gitAPI=bundle(["git"],{exec,appHome:()=>"/test"},"locate,branches,dirty,localName,switchBranch");
+const trees=bundle(["worktrees"],{exec,...gitAPI},"readTrees,newTree,prepareTree,selectBranchTree,locateTree");
 const {readTrees,newTree,prepareTree}=trees;
 
 const clicks=new Map(),runs=[],warnings=[];
@@ -64,12 +64,129 @@ async function open() {
   await click(view,"git-worktrees");
   return view;
 }
-function click(view,id) {
+function click(view,id,api=menu) {
   clicks.clear();
-  menu.branchMenu(view);
-  assert(clicks.has(id),id+" missing: "+view.flow?.treePicker?.error);
+  api.branchMenu(view);
+  assert(clicks.has(id),id+" missing: "+(view.warning||view.flow?.treePicker?.error));
   clicks.get(id)({},cx);
   return task;
+}
+
+async function conversationBranches(linked) {
+  const state=new Map(),bar={},focus={tab:"a",pane:"one",terminal:"t1"};
+  const host={
+    spaces:()=>[{...space,active:true}],focused:()=>focus,
+    panes:()=>[{...focus,cwd:root,program:{agent:true}}],
+    shared:k=>state.get(k),setShared:(k,v)=>state.set(k,JSON.parse(JSON.stringify(v))),
+    agents:()=>[],checking:()=>false,host:()=>({visible:true})
+  };
+  cx.sleep=async()=>{};
+  const status=bundle(["branch_status"],{...host,locate:trees.locateTree},
+    "gitScope,chooseRepo,watchGit,refreshGit,branchHeight");
+  const api=bundle(["branches"],{...gitAPI,...trees,...status,theme:()=>({}),
+    div:widget,h_flex:widget,v_flex:widget,icon:widget,closeOverlay(){},notify(){},
+    InputState:{new:()=>input},Input:{new:widget},
+    action:(id,glyph,label,tip,fn)=>{clicks.set(id,(_,cx)=>fn(cx));return widget();}
+  },"initBranches,branchMenu");
+  const review=bundle(["review"],{...host,...status,locate:trees.locateTree,
+    appHome:()=>process.cwd(),readTextFile:file=>fs.readFileSync(file,"utf8"),
+    exec:async(cmd,args,opts)=>shell(cmd,args,opts.cwd)
+  },"watchReview");
+  async function popup() {
+    const view={};
+    api.initBranches(view,{key:status.gitScope().key},cx);
+    await task;
+    return view;
+  }
+  async function check(branch,dir) {
+    status.watchGit(bar,cx);
+    await task;
+    assert.equal(bar.gitInfo.repo?.label,branch,bar.gitInfo.error);
+    assert.equal(bar.gitInfo.repo.cwd,dir);
+  }
+  const a={...focus},b={tab:"b",pane:"two",terminal:"t2"};
+  const select=async ref=>{
+    const view=await popup();
+    await click(view,"ref-refs/"+ref,api);
+    assert.equal(view.warning,null);
+  };
+  const start=await popup();
+  await click(start,"repo-"+start.info.folders.indexOf(name),api);
+  await check("main",repo);
+  const old=status.gitScope().key;
+  await select("heads/agent/图表");
+  assert.notEqual(status.gitScope().key,old);
+  await check("agent/图表",linked);
+  const panel={s:{changes:true},reviewTimer:true};
+  review.watchReview(panel,cx);
+  await task;
+  assert.equal(panel.s.info?.repo.cwd,linked,panel.s.error);
+  assert.deepEqual(panel.s.info.review.work,[]);
+  focus.pane="split";
+  focus.terminal="t3";
+  assert.equal(status.gitScope().tree,undefined);
+  status.chooseRepo(status.gitScope(),name);
+  await check("main",repo);
+  Object.assign(focus,a);
+  focus.terminal="replacement";
+  assert.equal(status.gitScope().tree,undefined);
+  Object.assign(focus,a);
+  await check("agent/图表",linked);
+  Object.assign(focus,b);
+  assert.equal(status.gitScope().choice,undefined);
+  status.chooseRepo(status.gitScope(),name);
+  await check("main",repo);
+  git("branch","topic");
+  const outdated=await popup();
+  git("branch","-m","topic","renamed");
+  await click(outdated,"ref-refs/heads/topic",api);
+  assert(outdated.warning);
+  assert(!fs.existsSync(repo+"-topic"));
+  git("branch","-m","renamed","topic");
+  await select("heads/topic");
+  const topic=repo+"-topic";
+  await check("topic",topic);
+  assert.equal(git("-C",topic,"branch","--show-current"),"topic");
+  fs.writeFileSync(path.join(topic,"example"),"topic work");
+  const fresh=await popup();
+  input.set_value("feature/新");
+  await click(fresh,"git-create",api);
+  assert.equal(fresh.warning,null);
+  await check("feature/新",repo+"-feature-新");
+  assert.equal(fs.readFileSync(path.join(topic,"example"),"utf8"),"topic work");
+  Object.assign(focus,a);
+  await check("agent/图表",linked);
+  let copied;
+  cx.write_to_clipboard=text=>copied=text;
+  await click(await popup(),"git-copy-path",api);
+  assert.equal(copied,linked);
+  await click(await popup(),"git-follow",api);
+  await check("main",repo);
+  review.watchReview(panel,cx);
+  await task;
+  assert.equal(panel.s.info?.repo.cwd,repo,panel.s.error);
+  assert.equal(panel.s.info.review.work[0].path,"example");
+  git("remote","add","origin","https://example.invalid/repo");
+  git("update-ref","refs/remotes/origin/fix/view","HEAD");
+  await select("remotes/origin/fix/view");
+  await check("fix/view",repo+"-fix-view");
+  assert.equal(git("-C",repo+"-fix-view","rev-parse","--abbrev-ref","@{u}"),"origin/fix/view");
+  const pending=await popup();
+  input.set_value("cancelled");
+  const switching=click(pending,"git-create",api);
+  Object.assign(focus,b);
+  await switching;
+  assert(!fs.existsSync(repo+"-cancelled"));
+  await check("feature/新",repo+"-feature-新");
+  git("worktree","remove",repo+"-feature-新");
+  const gone=await popup();
+  assert.match(gone.warning,/跟随终端/);
+  await click(gone,"git-follow",api);
+  await check("main",repo);
+  assert.equal(git("branch","--show-current"),"main");
+  assert.equal(fs.readFileSync(path.join(repo,"example"),"utf8"),"unsaved");
+  assert.equal(runs.length,2,"a branch pick must not start or replace a conversation");
+  console.log("Per-agent branch menus, status, review, remote tracking, stale popup and recovery passed");
 }
 
 (async()=>{
@@ -135,6 +252,7 @@ function click(view,id) {
   clicks.clear();
   menu.branchMenu(menu3);
   assert(!clicks.has("git-worktrees"));
+  await conversationBranches(linked);
   git("commit","-am","changed source");
   await assert.rejects(prepareTree(stale,()=>true),/变化/);
   assert.equal(fs.existsSync(stale.path),false);
