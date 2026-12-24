@@ -14,46 +14,95 @@ BUILD = ROOT/'build'
 ICON = Path('/Applications/Herdr.app/Contents/Resources/Herdr.icns')
 
 
-def build_tool(name, inputs):
+def build_tool(name, inputs, flags=()):
     target = BUILD/name
     if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in inputs):
         cache = ROOT/'.cache/swift'
         cache.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['swiftc', '-module-cache-path', cache, *inputs, '-o', target], check=True)
+        temp = BUILD/f'.{name}-{uuid4().hex}'
+        try:
+            subprocess.run(['swiftc', '-module-cache-path', cache, *flags, *inputs, '-o', temp], check=True)
+            os.replace(temp, target)
+        finally:
+            temp.unlink(missing_ok=True)
     return target
 
 
+def texture_files():
+    BUILD.mkdir(exist_ok=True)
+    generator = build_tool('texture', [ROOT/'Texture.swift'], flags=('-O',))
+    # Herdr caches native background images by path. Bump the suffix with artwork changes.
+    images = [BUILD/'studio-paper-v5.png', BUILD/'studio-grain-v5.png']
+    if any(not f.is_file() or f.stat().st_mtime < generator.stat().st_mtime for f in images):
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            subprocess.run([generator, tmp], check=True)
+            for image in images:
+                os.replace(Path(tmp)/image.name, image)
+    return {Path('backgrounds')/f.name: f for f in images}
+
+
 def popup_files(home):
-    # Herdr isolates mod imports. Keep native menus unchanged in other layouts.
-    files = {}
-    for menu in ('menu', 'new-menu'):
-        native = home/'mods'/menu/'main.js'
-        if not native.is_file():
-            raise SystemExit(f'请先启动 Herdr 安装内置菜单 {menu}')
-        folder = Path('mods')/('studio-'+menu)
-        files[folder/'native.js'] = native
-        files[folder/'popup.js'] = ROOT/'mods/studio/popup.js'
-        files[folder/'main.js'] = ROOT/'mods/studio-popup/main.js'
-        files[folder/'mod.json'] = ROOT/'mods/studio-popup/mod.json'
-    return files
+    # Herdr isolates mod imports. Keep the native menu unchanged in other layouts.
+    native = home/'mods/menu/main.js'
+    if not native.is_file():
+        raise SystemExit('请先启动 Herdr 安装内置菜单 menu')
+    folder = Path('mods/studio-menu')
+    return {
+        folder/'native.js': native,
+        folder/'popup.js': ROOT/'mods/studio/popup.js',
+        folder/'main.js': ROOT/'mods/studio-popup/main.js',
+        folder/'mod.json': ROOT/'mods/studio-popup/mod.json',
+    }
+
+
+def workspace_keys(home):
+    """Shadow the native shell shortcut only inside Studio, respecting custom keys."""
+    path = home/'keys.json'
+    if not path.is_file():
+        return
+    keys = json.loads(path.read_text())
+    if not isinstance(keys, dict):
+        return
+    global_keys = keys.get('global')
+    if not isinstance(global_keys, dict) or global_keys.get('cmd-n') != 'space.new':
+        return
+    if 'layout:studio' in keys and not isinstance(keys['layout:studio'], dict):
+        return
+    studio = keys.setdefault('layout:studio', {})
+    if 'cmd-n' in studio:
+        return
+    studio['cmd-n'] = 'studio.add-workspace'
+    return json.dumps(keys, ensure_ascii=False, separators=(',', ':'))+'\n'
 
 
 def install(home=HOME, icon=ICON):
     layout = Path('layouts/studio.json')
     configs = [layout, Path('themes/studio-dark.json'), Path('themes/studio-light.json'),
-               Path('mods/studio-home/mod.json'), Path('mods/studio/mod.json')]
+               Path('themes/nordic-winter.json'), Path('themes/nordic-winter-light.json'),
+               Path('mods/studio-home/mod.json'), Path('mods/studio/mod.json'),
+               Path('mods/studio-popup/mod.json')]
     for path in configs:
         json.loads((ROOT/path).read_text())
     if not shutil.which('swiftc') or not icon.is_file():
         raise SystemExit('需要 Xcode 命令行工具和 /Applications/Herdr.app')
     if not (home/'mods/cockpit/icons').is_dir():
         raise SystemExit('请先启动 Herdr 并安装 Cockpit 图标')
+    files = popup_files(home)
     BUILD.mkdir(exist_ok=True)
     source = ROOT/'vendor/ferret'
     models = BUILD/'MarkModels.swift'
-    core = (source/'PreviewAnnotationModels.swift').read_text().split('struct PreviewAnnotationExport {')[0]
+    raw_models = (source/'PreviewAnnotationModels.swift').read_text()
+    marker = 'struct PreviewAnnotationExport {'
+    if marker not in raw_models:
+        raise RuntimeError('Ferret PreviewAnnotationModels.swift 格式已变化，未找到导出标记')
+    core = raw_models.split(marker)[0]
     if not models.exists() or models.read_text() != core:
-        models.write_text(core)
+        temp_models = BUILD/f'.MarkModels-{uuid4().hex}.swift'
+        try:
+            temp_models.write_text(core)
+            os.replace(temp_models, models)
+        finally:
+            temp_models.unlink(missing_ok=True)
     tools = [
         build_tool('annotate', [ROOT/'Annotate.swift', models, source/'PreviewAnnotationDrawing.swift',
                                 source/'PreviewAnnotationOverlay.swift']),
@@ -63,25 +112,39 @@ def install(home=HOME, icon=ICON):
         build_tool('render', [ROOT/'Render.swift']),
     ]
     logo = BUILD/'herdr.png'
-    subprocess.run(['/usr/bin/sips','-s','format','png','-Z','96',icon,'--out',logo],
-                   check=True,stdout=subprocess.DEVNULL)
+    temp_logo = BUILD/f'.herdr-{uuid4().hex}.png'
+    try:
+        subprocess.run(['/usr/bin/sips','-s','format','png','-Z','96',icon,'--out',temp_logo],
+                       check=True,stdout=subprocess.DEVNULL)
+        os.replace(temp_logo, logo)
+    finally:
+        temp_logo.unlink(missing_ok=True)
     module = Path('mods/studio')
-    files = popup_files(home)
-    files.update({p:ROOT/p for p in configs})
+    files.update(texture_files())
+    files.update({p:ROOT/p for p in configs if p != Path('mods/studio-popup/mod.json')})
     files[Path('mods/studio-home/main.js')] = ROOT/'mods/studio-home/main.js'
     for path in (ROOT/module).iterdir():
         if path.suffix in ('.py','.js') and path.is_file():
             files[module/path.name] = path
     for path in [logo,*tools]:
         files[module/path.name] = path
-    return deploy(home, files, tools)
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        keys = workspace_keys(home)
+        if keys:
+            target = Path(tmp)/'keys.json'
+            target.write_text(keys)
+            shutil.copymode(home/'keys.json', target)
+            files[Path('keys.json')] = target
+        return deploy(home, files, tools)
 
 
 def deploy(home, files, tools=()):
     """Stage and back up the entire change set before publishing any file."""
     module = Path('mods/studio')
     required = {module/name for name in ('main.js','changes.js','git_history.py',
-                'git_worker.py','git_mirror.py','private_names.py')}
+                'git_worker.py','git_mirror.py','private_names.py',
+                'commit_text.py','mirror.py','remote_save.py',
+                'slides.py','table.py','transfer.py','transfer_io.py')}
     for relative, source in files.items():
         if not source.is_file():
             raise FileNotFoundError(source)
@@ -104,7 +167,10 @@ def deploy(home, files, tools=()):
     if not changes:
         return None
 
-    backup = home/'backups'/('studio-install-'+uuid4().hex)
+    backups_root = home/'backups'
+    backups_root.mkdir(parents=True, exist_ok=True)
+    os.chmod(backups_root, 0o700)
+    backup = backups_root/('studio-install-'+uuid4().hex)
     with tempfile.TemporaryDirectory(dir=home, prefix='.studio-') as temp:
         staging = Path(temp)
         for rel, existed in changes.items():
@@ -112,6 +178,8 @@ def deploy(home, files, tools=()):
             staged.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(files[rel], staged)
             if existed:
+                backup.mkdir(parents=True,exist_ok=True)
+                os.chmod(backup, 0o700)
                 original = backup/rel
                 original.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                 shutil.copy2(home/rel, original)

@@ -43,7 +43,11 @@ export async function readDiff(path,on) {
           'GIT_INDEX_FILE="$tmp/index" git -c core.hooksPath=/dev/null -c core.fsmonitor=false read-tree "$1" || exit 1',
           'shift', 'GIT_INDEX_FILE="$tmp/index" git "$@"'
         ].join("\n");
-        result=await exec("sh",["-c",script,"studio",oid,...readOnly,...args],{cwd,on});
+        try {
+          result=await exec("sh",["-c",script,"studio",oid,...readOnly,...args],{cwd,on});
+        } catch {
+          throw Error("Git 读取失败，请检查目录、连接或差异大小（输出上限 8 MiB）");
+        }
       }
     }
     if(result) {
@@ -83,11 +87,23 @@ function atOutputLimit(text) {
 export function parsePatch(output,label) {
   if(atOutputLimit(output)) throw Error("差异达到 8 MiB 输出上限，无法确认完整性，请在终端查看");
   const split=output.indexOf("\0\0");
-  const stat=/^(\d+|-)\t(\d+|-)\t/.exec(output);
-  if(split<0 || !stat || !output.endsWith("\n")) throw Error(incomplete);
+  if(split<0 || !output.endsWith("\n")) throw Error(incomplete);
+  let expectedAdded=0,expectedRemoved=0,hasText=false,hasBinary=false,seen=0;
+  const fields=output.slice(0,split).split("\0");
+  for(let i=0;i<fields.length;i++) {
+    const rec=fields[i];
+    if(!rec) continue;
+    const stat=/^(\d+|-)\t(\d+|-)\t(.*)$/.exec(rec);
+    if(!stat) throw Error(incomplete);
+    // Rename or --no-index records put old and new paths in the next two NUL fields.
+    if(!stat[3]) i+=2;
+    seen++;
+    if(stat[1]==="-" || stat[2]==="-") hasBinary=true;
+    else {hasText=true;expectedAdded+=Number(stat[1]);expectedRemoved+=Number(stat[2]);}
+  }
   const text=output.slice(split+2);
-  if(!text.startsWith("diff --git ")) throw Error(incomplete);
-  if(stat[1]==="-") return {notice:"二进制文件已变化，没有可显示的文本行",text};
+  if(!seen || !text.startsWith("diff --git ")) throw Error(incomplete);
+  if(!hasText && hasBinary) return {notice:"二进制文件已变化，没有可显示的文本行",text};
   const rows=[];
   let old=0,next=0,left=0,right=0,added=0,removed=0,digits=2;
   const lines=text.slice(0,-1).split("\n");
@@ -116,11 +132,11 @@ export function parsePatch(output,label) {
       left=Number(match[2]??1);right=Number(match[4]??1);
       digits=Math.max(digits,String(Math.max(old+left-1,next+right-1)).length);
       rows.push({kind:"hunk",text:line});
-    } else if(/^(diff --git |index |--- |\+\+\+ )/.test(line)) {
+    } else if(/^(diff --git |index |--- |\+\+\+ |(?:deleted|new) file mode |(?:old|new) mode )/.test(line)) {
       continue;
     } else if(/^[+@ -]/.test(line)) throw Error(incomplete);
     else rows.push({kind:"note",text:line});
   }
-  if(left || right || added!==Number(stat[1]) || removed!==Number(stat[2])) throw Error(incomplete);
+  if(left || right || added!==expectedAdded || removed!==expectedRemoved) throw Error(incomplete);
   return {text,patch:{rows,added,removed,digits,label}};
 }

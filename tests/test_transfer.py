@@ -107,6 +107,21 @@ class Transfers(unittest.TestCase):
             with self.assertRaises(tx.TransferError):
                 self.run_op('download',{'on':'test-machine'})
         self.assertFalse(self.output.exists())
+        with self.assertRaises(tx.TransferError):
+            tx.transfer('download',str(self.host/'credentials.json'),str(self.output),{'on':'test-machine'})
+        with self.assertRaises(tx.TransferError):
+            tx.transfer('upload',str(self.local),str(self.host/'.env'),{'on':'test-machine'})
+        with self.assertRaises(tx.TransferError):
+            self.run_op('download',{'on':'--bad'})
+        # Remote endpoint rejects oversized stdin stream before calling receive().
+        args=json.dumps(dict(root=str(self.host),relative='big.bin',digest='x',limit=8))
+        proc=subprocess.run([sys.executable,'mods/studio/transfer_io.py',args],input=b'123456789',capture_output=True)
+        self.assertIn('超过传输上限',json.loads(proc.stdout.decode('utf-8'))['error'])
+        # Symlink parent directory (like macOS /tmp -> /private/tmp) succeeds on copy.
+        link_parent=self.root/'link-parent'
+        link_parent.symlink_to(self.host)
+        tx.transfer('copy',str(self.local),str(link_parent/'via-link.bin'),{})
+        self.assertTrue((self.host/'via-link.bin').is_file())
 
     def test_mirror(self):
         (self.root/'.ferret').mkdir()

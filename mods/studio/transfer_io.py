@@ -1,4 +1,5 @@
 """Binary I/O shared by Studio's local copy, Ferret and native Herdr endpoints."""
+import errno
 import hashlib
 import json
 import os
@@ -75,8 +76,15 @@ def publish(root, relative, blocks):
                 out.flush()
                 os.fsync(fd)
             os.link(tmp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno in (errno.EPERM, errno.ENOTSUP, errno.EXDEV):
+                raise TransferError("目标文件系统不支持安全发布（硬链接），未写入") from exc
+            raise
         finally:
-            os.unlink(tmp, dir_fd=parent)
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
 
 
 def receive(args, data):
@@ -99,4 +107,12 @@ if __name__ == "__main__":
         blob = b"".join(chunks(Path(args["source"]), args["limit"]))
         sys.stdout.buffer.write(hashlib.sha256(blob).digest() + blob)
     else:
-        print(json.dumps(receive(args, stream.read())))
+        limit = int(args.get("limit", 100 * 1024 * 1024))
+        if limit <= 0 or limit > 100 * 1024 * 1024:
+            print(json.dumps({"error": "传输上限无效"}))
+        else:
+            data = stream.read(limit + 1)
+            if len(data) > limit:
+                print(json.dumps({"error": "文件超过传输上限"}))
+            else:
+                print(json.dumps(receive(args, data)))

@@ -48,8 +48,9 @@ function extent(d,key) {
 export function wheel(d,key,dy) {
   const length=extent(d,key)||extent(d,key==="sourcePane"?"previewPane":"sourcePane");
   if(!length) return;
+  const cur=Number.isFinite(d.progress)?d.progress:0;
   d.cancelMeasure=d.measure;
-  d.progress=Math.max(0,Math.min(1,d.progress-dy/length));
+  d.progress=Math.max(0,Math.min(1,cur-dy/length));
 }
 
 function pane(d,key,child) {
@@ -61,7 +62,8 @@ function pane(d,key,child) {
     cx.notify();
   };
   const length=extent(d,key);
-  const offset=Math.round(length*d.progress);
+  const cur=Number.isFinite(d.progress)?d.progress:0;
+  const offset=Math.round(length*cur);
   return div().id(key).relative().flex_1().min_h(0).overflow_hidden()
     .on_size_change(measure(key+"View"))
     .on_scroll_wheel((e,cx)=>{
@@ -88,9 +90,10 @@ export function splitView(d,path) {
       .on_size_change((size,cx)=>{
         if(!d.split || d.measure!==generation || d.cancelMeasure===generation) return;
         const length=extent(d,"sourcePane");
-        if(!length) return;
-        const y=size.height/settings().zoom;
-        const top=length*d.progress;
+        if(!d.sourcePaneView || !length) return;
+        const y=size.height/(settings().zoom||1);
+        const cur=Number.isFinite(d.progress)?d.progress:0;
+        const top=length*cur;
         if(y<top+18 || y>top+d.sourcePaneView-16) {
           d.progress=Math.max(0,Math.min(1,(y-d.sourcePaneView/2)/length));
           cx.notify();

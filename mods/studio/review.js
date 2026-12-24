@@ -19,8 +19,12 @@ async function readReview(scope,query,previous) {
     // Local and native remote terminals run exactly the same read-only
     // queries as the Ferret worker. Paths and hashes travel as JSON data.
     const dir=appHome()+"/mods/studio/";
-    if(!program) program=(await readTextFile(dir+"private_names.py"))+"\n"+
-      (await readTextFile(dir+"git_history.py"))+"\nreview_main()";
+    if(!program) {
+      const names=await readTextFile(dir+"private_names.py");
+      const hist=await readTextFile(dir+"git_history.py");
+      if(names==null || hist==null) throw Error("Studio Git 辅助脚本缺失，请重新安装");
+      program=names+"\n"+hist+"\nreview_main()";
+    }
     const result=await exec(repo.on?"python3":"/usr/bin/python3",
       ["-I","-B","-c",program,JSON.stringify(query)],{cwd:repo.cwd,on:repo.on,timeout:45000});
     if(result.code!==0) throw Error("无法运行 Git 查询，请检查 Python 3 和 Git");

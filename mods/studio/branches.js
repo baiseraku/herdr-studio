@@ -61,7 +61,7 @@ function load(view,cx,choice) {
       view.busy=null;
       if(!view.closed) {
         cx.notify();
-        if(view.info?.repo) cx.timer.after(50,()=>{if(!view.closed && !view.picker) view.search.focus();});
+        if(view.info?.repo) cx.timer.after(50,()=>{if(!view.closed && !view.picker && here(view)) view.search.focus();});
       }
     }
   });

@@ -101,6 +101,11 @@ async function test(){
   const large=await diff("long.md");
   assert.equal(large.patch.added,2502);
   assert.equal(large.patch.rows.find(r=>r.next===2502).text,"end");
+  const typechange="0\t2\titem\x001\t0\titem\x00\x00"+
+    "diff --git a/item b/item\ndeleted file mode 100644\nindex 1..0\n--- a/item\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-old1\n-old2\n"+
+    "diff --git a/item b/item\nnew file mode 120000\nindex 0..2\n--- /dev/null\n+++ b/item\n@@ -0,0 +1 @@\n+target\n";
+  const tc=parsePatch(typechange,"HEAD → 工作区");
+  assert.deepEqual([tc.patch.added,tc.patch.removed],[1,2]);
   console.log("Git diff and Markdown preview passed");
 }
 test().finally(()=>fs.rmSync(root,{recursive:true,force:true}));

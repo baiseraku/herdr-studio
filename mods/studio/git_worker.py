@@ -16,8 +16,8 @@ def git(folder, *args, allow=(), timeout=8):
     cmd = ['git', '--no-pager', '-c', 'core.fsmonitor=false', *args]
     if args[0] == 'switch':
         cmd[1:1] = ['-c', 'core.quotePath=false', '-c', 'advice.commitBeforeMerge=true']
-    result = subprocess.run(cmd, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout)
+    result = subprocess.run(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode in allow:
         return None
     if result.returncode:
@@ -25,7 +25,7 @@ def git(folder, *args, allow=(), timeout=8):
         if args[0] == 'switch':
             message += b'\n' + result.stdout
         raise GitError(message.decode('utf-8', 'replace')[:65536].rstrip() or '远端 Git 操作失败')
-    return result.stdout.rstrip(b'\n').decode('utf-8')
+    return result.stdout.rstrip(b'\n').decode('utf-8', 'replace')
 
 
 def repository(folder):
@@ -73,8 +73,8 @@ def find(root, relative, choice):
 def menu(repo):
     folder = Path(repo['cwd'])
     fmt = '%(refname)%09%(objectname)%09%(symref)%09%(upstream:short)%09%(worktreepath)'
-    repo['refs'] = git(folder, 'for-each-ref', '--sort=-committerdate', '--format='+fmt,
-                       'refs/heads/', 'refs/remotes/')
+    repo['refs'] = git(folder, 'for-each-ref', '--sort=-committerdate', '--count=2000',
+                       '--format='+fmt, 'refs/heads/', 'refs/remotes/')
     try:
         # Large data directories can take minutes to enumerate. A tracked
         # change already settles the question without walking untracked files.
@@ -96,7 +96,7 @@ def switch(repo, expected, row):
         raise GitError('无效的分支操作')
     target = name.partition('/')[2] if track else name
     if (not target or target.startswith('-') or '@{' in target or target == 'HEAD'
-            or git(folder, 'check-ref-format', '--branch', target) != target):
+            or git(folder, 'check-ref-format', '--branch', target, allow=(1,)) != target):
         raise GitError('分支名称无效')
     args = ['switch', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules']
     if create or track:

@@ -48,10 +48,15 @@ async function open(panel){
   assert(api.lidActive(state));handlers.get("toggle-lid")({},cx);
   await Promise.all(pending);assert.deepEqual(calls.at(-1),["stop"]);
   state.running=false;await open("awake");assert(!handlers.has("toggle-lid"));
+  state.owned=true;await open("awake");assert(handlers.has("toggle-lid-restore"));
+  handlers.get("toggle-lid-restore")({},cx);await Promise.all(pending);
+  assert.deepEqual(calls.at(-1),["restore"]);
+  delete state.owned;
   state.machine.disabled=false;state.machine.percent=20;await open("awake");assert(!handlers.has("toggle-lid"));
   state.machine.ac=true;state.message="未获得授权，合盖模式未开启";await open("awake");
   assert(handlers.has("toggle-lid"));assert(texts.includes(state.message));
   assert.equal(calls.filter(args=>args[0]==="start").length,1);
+  assert.equal(api.lidActive({running:true,message:"active"}),false);
   await api.applyService("remote",false);
   assert.deepEqual(calls.at(-1),["kill","t2"]);assert.deepEqual(writes.at(-1),["aliyun-relay.enabled",false]);
   await api.applyService("task",false);
@@ -59,5 +64,11 @@ async function open(panel){
   jobs.length=0;
   await api.applyService("task",true);assert(calls.at(-1).includes("herdr-task-awake"));
   await api.applyService("remote",true);assert(calls.at(-1).includes("aliyun-relay-service"));
+  // Failing core run must not persist preference or shared state.
+  const writesBefore=writes.length;
+  const failExec=async()=>({code:1,stdout:"",stderr:"boom"});
+  const failApi=new Function(...Object.keys(bindings),source+";return {applyService}")(...Object.values({...bindings,exec:failExec}));
+  await assert.rejects(failApi.applyService("task",true));
+  assert.equal(writes.length,writesBefore);
   console.log("Studio control panels, explicit lid consent and service scoping passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -31,9 +32,9 @@ def registered(cwd):
     where = Path(cwd).resolve()
     if not CONFIG.is_file():
         return None
-    records = json.loads(CONFIG.read_text())["workspaces"]
+    records = json.loads(CONFIG.read_text()).get("workspaces", [])
     for record in records:
-        root = Path(record["localPath"]).expanduser()
+        root = Path(record["localPath"]).expanduser().resolve()
         if root != where and root not in where.parents:
             continue
         ws = binding.load_binding(root)
@@ -93,13 +94,34 @@ def snapshot(ws, rel, force):
     target = folder / (version + suffix)
     if force or not target.exists() or target.stat().st_size != info["size"]:
         data = remote_ops.fetch_blob(ws, rel, limit, expected=info, regular_only=True)
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
-            tmp.write(data)
-        os.replace(tmp.name, target)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+                tmp_path = tmp.name
+                tmp.write(data)
+            os.replace(tmp_path, target)
+            tmp_path = None
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        cutoff = time.time() - 86400
         for old in CACHE.glob("*/*"):
             try:
-                if old != target and old.stat().st_mtime < time.time()-86400:
+                if old != target and old.stat().st_mtime < cutoff:
                     old.unlink()
+            except OSError:
+                pass
+        for entry in CACHE.iterdir():
+            if entry == folder or not entry.is_dir():
+                continue
+            try:
+                if entry.name.startswith("draft-") and entry.stat().st_mtime < cutoff:
+                    shutil.rmtree(entry, ignore_errors=True)
+                elif not entry.name.startswith("draft-") and not any(entry.iterdir()):
+                    entry.rmdir()
             except OSError:
                 pass
     return {"file": str(target), "version": version}
@@ -154,5 +176,5 @@ if __name__ == "__main__":
     except (TimeoutError, subprocess.TimeoutExpired):
         result = {"error": "远程操作超时，请检查连接后重试"}
     except Exception:
-        result = {"error": "远端保存未确认，请检查连接和写入权限" if sys.argv[1]=="save" else "远程读取失败，请检查 Ferret 绑定和 SSH 连接后刷新"}
+        result = {"error": "远端保存未确认，请检查连接和写入权限" if sys.argv[1:2]==["save"] else "远程读取失败，请检查 Ferret 绑定和 SSH 连接后刷新"}
     print(json.dumps(result, ensure_ascii=False))

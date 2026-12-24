@@ -61,7 +61,7 @@ export async function listMirror(s,dir,serial) {
 export async function mirrorFile(s,serial,mode) {
   s.loading=true;
   try {
-    if((mode==="render" || mode==="page") && s.snapshot) return s.snapshot;
+    if((mode==="render" || mode==="page") && s.snapshot && !s.error) return s.snapshot;
     const data=await request(mode==="refresh"?"refresh":"get",s,s.path);
     if(s.serial!==serial) return null;
     if(mode==="poll" && s.snapshot===data.file && !s.error) return null;

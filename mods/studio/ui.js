@@ -7,8 +7,7 @@ export function icon(name,size=15,color) {
   return color ? el.text_color(color) : el;
 }
 
-export function action(id,glyph,label,tip,fn,active=false) {
-  const t=theme();
+export function action(id,glyph,label,tip,fn,active=false,t=theme()) {
   return h_flex().id(id).h(28).flex_none().px(label?9:6).gap(5).rounded(7)
     .items_center().justify_center().text_size(12).font_medium().cursor_pointer()
     .text_color(active?t.accent:t.muted).when(active,x=>x.bg(t.selected))

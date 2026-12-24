@@ -1,4 +1,4 @@
-import { workspaceFolder } from "./workspaces.js";
+import { pendingSpaces, removePending, workspaceFolder } from "./workspaces.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, knownAgents, run, closeOverlay, theme, notify } from "herdr";
@@ -8,7 +8,8 @@ import { icon } from "./ui.js";
 // The native new-menu resolves the active space at render time. A sidebar
 // popup can belong to a different machine, even while that space is folded.
 function target(view) {
-  return spaces().find(s=>s.id===view.spaceId && s.machine===view.machine);
+  return spaces().find(s=>s.id===view.spaceId && s.machine===view.machine)
+    || pendingSpaces().find(s=>s.id===view.spaceId && s.machine===view.machine);
 }
 
 export function initLaunch(view,options,cx) {
@@ -38,9 +39,13 @@ function start(view,agent) {
   view.started=true;
   closeOverlay(view.overlay);
   if(!space) return notify({title:"目标工作区已关闭",level:"warning"});
-  const args={space:space.id,folder:view.folder};
+  // The system folder picker is local even if a remote tab has focus.
+  const args=space.pending?{machine:"",folder:view.folder}:{space:space.id,folder:view.folder};
   if(agent) args.argv=agent.run;
-  run("tab.new",args);
+  if(space.pending) {
+    run("space.new",args);
+    removePending(space.id);
+  } else run("tab.new",args);
 }
 
 export function launchMenu(view) {
@@ -54,7 +59,7 @@ export function launchMenu(view) {
   const menu=v_flex().id("studio-launch").w_full().min_h(0).p(6).bg(t.popover)
     .text_size(13).text_color(t.foreground).track_focus(view.handle);
   if(!space) return menu.h(52).justify_center().px(12).child("目标工作区已关闭");
-  return menu.h(109+34*Math.max(1,Math.min(9,agents.length)))
+  return menu.h(109+34*Math.max(1,Math.min(9,agents.length))+(space.pending?34:0))
     .on_key_down((e,cx)=>{
       if(e.modifiers.control || e.modifiers.platform || e.modifiers.alt || !/^[1-9]$/.test(e.key)) return;
       const agent=agents[Number(e.key)-1];
@@ -71,5 +76,11 @@ export function launchMenu(view) {
         ()=>start(view,a),i<9?String(i+1):"")))
       .when(!agents.length,x=>x.child(div().px(10).py(7).text_size(12).text_color(t.muted).child(message))))
     .child(div().h(1).flex_none().mx(7).my(5).bg(t.border))
-    .child(row("launch-terminal",icon("terminal",16,t.muted),"终端",()=>start(view)));
+    .child(row("launch-terminal",icon("terminal",16,t.muted),"终端",()=>start(view)))
+    .when(space.pending===true,x=>x.child(row("remove-pending",icon("x",16,t.muted),"移除工作区",()=>{
+      if(view.started || view.closed) return;
+      view.closed=true;
+      closeOverlay(view.overlay);
+      removePending(space.id);
+    })));
 }

@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["workspaces","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
+const source=["frame","workspaces","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
 // Exercise the real row callbacks without focusing or typing into a user's terminal.
@@ -18,8 +18,8 @@ const bindings={
   div:element,h_flex:element,v_flex:element,icon:element,
   stateLabel:s=>s,run:(command,args)=>commands.push([command,args])
 };
-const {conversationTree,activityList,sidebarColors}=new Function(...Object.keys(bindings),
-  source+";return {conversationTree,activityList,sidebarColors}")(...Object.values(bindings));
+const {conversationTree,activityList,sidebarColors,frameTheme}=new Function(...Object.keys(bindings),
+  source+";return {conversationTree,activityList,sidebarColors,frameTheme}")(...Object.values(bindings));
 
 const spaces=[
   {id:"local",name:"本机",active:true,tabs:[{id:"a",active:true,named:true,name:"重命名",panes:1}]},
@@ -73,10 +73,42 @@ for(const dark of [false,true]) {
     assert((luminance(rgb(backdrop))+0.05)/(card+0.05)>1.4);
   } else assert.equal(backdrop,theme.chrome);
   for(const [bg,ink] of [[colors.selected,colors.ink],[colors.hover,colors.ink],
-    [colors.button,colors.ink],[colors.current,theme.foreground],["#00000000",colors.marker]]) {
+    [colors.current,theme.foreground],["#00000000",colors.marker]]) {
     const [low,high]=[rgb(bg,glass),rgb(ink)].map(luminance).sort((a,b)=>a-b);
     assert((high+0.05)/(low+0.05)>4.5);
   }
+}
+// Check each Nordic canvas against the desktop that gives the least contrast.
+for(const dark of [false,true]) {
+  const name=dark?"nordic-winter":"nordic-winter-light";
+  const pref={dark,theme_light:"studio-light",theme_dark:"studio-dark"};
+  pref[dark?"theme_dark":"theme_light"]=name;
+  const {colors:t,ansi}=JSON.parse(fs.readFileSync("themes/"+name+".json"));
+  t.ansi1=ansi[1];
+  const frame=frameTheme(t,pref),side=sidebarColors(dark,frame);
+  assert.equal(frameTheme(t,{...pref,dark:!dark}),t);
+  assert.equal(frame.foreground,dark?"#eff4f6":"#0d171c");
+  assert.equal(side.selected,dark?"#335b5e":"#adcbd5");
+  assert.notEqual(side.selected,side.hover);
+  const glass=rgb(t.canvas,dark?[1,1,1]:[0,0,0]);
+  if(!dark) {
+    assert(luminance(glass)>0.70);
+    assert(luminance(glass)<luminance(rgb(t.surface)));
+  }
+  function legible(bg,fg) {
+    const [low,high]=[luminance(bg),luminance(rgb(fg))].sort((a,b)=>a-b);
+    assert((high+0.05)/(low+0.05)>=4.5,name+" "+fg);
+  }
+  for(const ink of [frame.foreground,frame.muted,frame.accent,frame.done,frame.blocked,frame.ansi1])
+    legible(glass,ink);
+  for(const ink of [frame.muted,frame.working,frame.blocked])
+    legible(rgb(side.current,glass),ink);
+  legible(rgb(side.selected),side.ink);
+  legible(rgb(side.hover),side.marker);
+  for(const ink of [t.foreground,t.muted,t.accent,t.working,t.blocked,t.done,...ansi.slice(1)])
+    legible(rgb(t.surface),ink);
+  legible(rgb(t.selected),t.accent);
+  legible(rgb(t.solid),t.solid_foreground);
 }
 clicks.get("running-remote/t2")();
 clicks.get("running-t3")();
@@ -114,13 +146,14 @@ function widget() {
 const groups=spaces.map((s,i)=>({...s,id:"group"+i,tabs:["idle","done","working","blocked"].map(
   status=>({id:i+"-"+status,status}))}));
 const buttons=new Map(),menus=[];
-const ui={...bindings,focused:()=>null,openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
+const ui={...bindings,shared:()=>null,focused:()=>null,openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
   panes:()=>[],terminals:()=>[],div:widget,v_flex:widget,h_flex:widget,
   action:(key,_icon,_name,_tip,fn)=>{buttons.set(key,fn);return widget().id(key)}};
 const sidebar=new Function(...Object.keys(ui),source+";return sidebar")(...Object.values(ui));
 for(const active of [0,1]){
   groups.forEach((s,i)=>s.active=i===active);
   sidebar({});
+  assert(!elements.has("agent") && !labels.has("新对话"));
   for(const s of groups){
     assert.equal(labels.get(s.name).font_family,"Helvetica Neue");
     assert.equal(labels.get(s.name).font_weight,s.active?700:400);
@@ -197,7 +230,7 @@ end();
 assert.deepEqual(commands.slice(count),[["terminal.kill",{terminal:"t2"}]]);
 console.log("Helper close confirmation, cancellation, identity and single dispatch passed");
 
-// All three empty-state launchers target the space that owns the home.
+// Both sidebar launchers target the space that owns the home.
 elements.clear();
 ui.spaces=()=>[{id:"empty",active:true,machine:"lab",tabs:[{id:"hidden"}]}];
 ui.panes=()=>[{tab:"hidden",terminal:null,mod:"studio-home"}];
@@ -207,7 +240,7 @@ assert(!elements.has("hidden"));
 assert(labels.has("0") && labels.has("项目"));
 elements.get("empty-empty").on_click();
 buttons.get("newempty")();
-elements.get("agent").on_click();
-for(const menu of menus.slice(-3))
+assert(!elements.has("agent"));
+for(const menu of menus.slice(-2))
   assert.deepEqual(menu.props,{part:"launch",space:"empty",machine:"lab"});
 console.log("Empty workspace count, home filtering and launch targets passed");

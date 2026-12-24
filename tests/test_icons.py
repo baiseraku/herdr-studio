@@ -35,6 +35,15 @@ class HarnessIcons(unittest.TestCase):
                 apply_icons(home)
             self.assertFalse((home/ICONS).exists())
             self.assertEqual(table.read_text(),'{}')
+            # Symlinked icon directory is rejected without touching programs.json.
+            outside = home/'outside'
+            outside.mkdir()
+            (home/ICONS).parent.mkdir(parents=True, exist_ok=True)
+            (home/ICONS).symlink_to(outside)
+            with self.assertRaises(ValueError):
+                apply_icons(home)
+            self.assertEqual(list(outside.iterdir()), [])
+            (home/ICONS).unlink()
 
     def test_programs(self):
         with tempfile.TemporaryDirectory() as tmp:

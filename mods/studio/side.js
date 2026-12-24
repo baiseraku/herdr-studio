@@ -1,7 +1,8 @@
-import { visibleSpaces } from "./workspaces.js";
+import { frameTheme } from "./frame.js";
+import { addWorkspace, launchWorkspace, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, focused, run, openOverlay, pickFolder, layout, shared, settings, window as host } from "herdr";
+import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, window as host } from "herdr";
 import { action, icon, header, stateLabel } from "./ui.js";
 
 function menu(tab,target) {
@@ -93,8 +94,8 @@ function helperConfirmation(view,item,t) {
     .child(div().truncate().tooltip(item.title).font_semibold().child("关闭 "+item.title+"？"))
     .child(div().text_color(t.muted).child(warning+" · 将结束该助手及其下属任务"))
     .child(h_flex().justify_end().gap(4)
-      .child(action("cancel-helper","","取消","保留子对话",cancel))
-      .child(action("end-helper","","关闭","结束子对话 "+item.terminal,()=>closeHelper(view,pending))
+      .child(frameAction(t,"cancel-helper","","取消","保留子对话",cancel))
+      .child(frameAction(t,"end-helper","","关闭","结束子对话 "+item.terminal,()=>closeHelper(view,pending))
         .bg(t.ansi1+"15").text_color(t.ansi1)));
 }
 
@@ -119,19 +120,27 @@ function helperRow(view,item,t,colors,indent,buttonInset,actionWidth) {
     .child(programIcon(item.program,14,t.muted))
     .child(div().flex_1().min_w(0).truncate().child(item.title))
     .child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
-      .child(hover?action("close-"+item.terminal,"x","","关闭子对话 "+item.title,ask)
+      .child(hover?frameAction(t,"close-"+item.terminal,"x","","关闭子对话 "+item.title,ask)
         .size(24).hover(x=>x.bg(t.ansi1+"15").text_color(t.ansi1)):statusMark(t,item.status||"idle")));
 }
 
 // Reserve a solid highlight for the selected conversation. Groups share one glass surface.
-function sidebarColors(dark) {
+function sidebarColors(dark,t) {
+  if(t?.nordic) return {
+    line:t.border,current:dark?"#9cb8c618":"#ffffff65",selected:t.selected,
+    ink:t.foreground,hover:t.hover,marker:t.accent,
+  };
   return dark ? {
-    line:"#a0b4d332", current:"#ffffff0e", button:"#ffffff13",
+    line:"#a0b4d332", current:"#ffffff0e",
     selected:"#2d4870", ink:"#e3efff", hover:"#293448", marker:"#9fc5ff",
   } : {
-    line:"#4058822b", current:"#ffffff73", button:"#ffffffc4",
+    line:"#4058822b", current:"#ffffff73",
     selected:"#c9defb", ink:"#173f7a", hover:"#dce4ef", marker:"#285caa",
   };
+}
+
+function frameAction(t,id,glyph,label,tip,fn) {
+  return action(id,glyph,label,tip,fn,false,t);
 }
 
 function activityList(t,items,colors) {
@@ -174,8 +183,8 @@ function glass(lights,padding,zoom,active,dark) {
 }
 
 export function brand() {
-  const t=theme();
   const tree=layout(), win=host(), pref=settings();
+  const t=frameTheme(theme(),pref);
   const area=tree?.children?.find(n=>n.id==="workspace");
   const lights=win?.platform==="macos" && !win.fullscreen && win.titlebar==="none" && tree?.traffic_lights;
   const zoom=pref.zoom||1;
@@ -186,7 +195,7 @@ export function brand() {
     .when(!!lights,x=>x.child(glass(lights,padding,zoom,win.active,pref.dark)))
     .child(image("mods/studio/herdr.png").w(26).h(26).flex_none())
     .child(div().flex_1().truncate().font_semibold().text_size(15).text_color(t.foreground).child("Herdr"))
-    .child(action("toggle","panel-right","",hidden?"显示文件预览":"收起文件预览",
+    .child(frameAction(t,"toggle","panel-right","",hidden?"显示文件预览":"收起文件预览",
       ()=>run("studio.preview")));
 }
 
@@ -207,15 +216,13 @@ export function terminalHeader() {
       .child(div().size(6).rounded_full().bg(t[p.status]||t.dim)).child(state)))
     .when(!!p,x=>x.child(action("split","columns","","向右拆分终端",
       ()=>run("pane.split",{direction:"right",pane:p.pane}))))
-    .when(!!tab,x=>x.child(action("options","more","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space}))));
+    .when(!!tab,x=>x.child(action("options","more","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space??space?.id}))));
 }
 
 export function sidebar(view) {
-  const t=theme(), all=panes(), list=visibleSpaces(spaces(),all);
-  const activeSpace=list.find(s=>s.active);
-  const launch=s=>openOverlay({mod:"studio",kind:"popup",frame:"none",width:254,height:415,
-    props:{part:"launch",space:s.id,machine:s.machine}});
-  const colors=sidebarColors(settings().dark);
+  const pref=settings(),t=frameTheme(theme(),pref);
+  const all=panes(), list=[...pendingSpaces(),...visibleSpaces(spaces(),all)];
+  const colors=sidebarColors(pref.dark,t);
   const {tabs,running}=conversationTree(list,all,terminals());
   const current=focused()?.terminal;
   view.focusedHelper=current;
@@ -232,12 +239,13 @@ export function sidebar(view) {
     group.child(h_flex().id(s.id).h(35).px(buttonInset).flex_none().items_center().rounded(7).gap(rowGap)
       .cursor_pointer().hover(x=>x.bg(colors.hover))
       .on_click((_,cx)=>{
+        if(s.pending) return launchWorkspace(s);
         view.folded.set(s.id,s.active ? !folded : false);
         if(!s.active) run("space.select",{id:s.id});
         cx.notify();
       })
-      .on_mouse_down("right",()=>menu("space",{id:s.id}))
-      .child(action("fold"+s.id,folded?"chevron-right":"chevron-down","",folded?"展开对话":"收起对话",
+      .on_mouse_down("right",()=>s.pending?launchWorkspace(s):menu("space",{id:s.id}))
+      .child(frameAction(t,"fold"+s.id,folded?"chevron-right":"chevron-down","",folded?"展开对话":"收起对话",
         ()=>view.folded.set(s.id,!folded))
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink)))
       .child(icon(s.machine?"globe":"folder",16,s.active?colors.marker:t.muted))
@@ -246,13 +254,13 @@ export function sidebar(view) {
         .text_color(s.active?colors.marker:t.foreground).child(s.name))
       .child(div().w(countWidth).flex_none().text_center().text_size(12).text_color(t.muted)
         .child(folded || !s.tabs.length?String(s.tabs.length):""))
-      .child(action("new"+s.id,"plus","","在 "+s.name+" 新建对话或终端",()=>launch(s))
+      .child(frameAction(t,"new"+s.id,"plus","","在 "+s.name+" 新建对话或终端",()=>launchWorkspace(s))
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink))));
     if(folded) continue;
     if(!s.tabs.length) {
       group.child(h_flex().id("empty-"+s.id).h(31).pl(indent).gap(7).items_center().rounded(7)
         .cursor_pointer().text_size(12).text_color(t.muted).hover(x=>x.bg(colors.hover).text_color(t.accent))
-        .on_click(()=>launch(s)).child(icon("message-square-plus",14)).child("新建对话或终端"));
+        .on_click(()=>launchWorkspace(s)).child(icon("message-square-plus",14)).child("新建对话或终端"));
     }
     for(const tab of s.tabs) {
       const p=all.find(x=>x.tab===tab.id && x.focused)
@@ -280,23 +288,13 @@ export function sidebar(view) {
     }
   }
   return v_flex().size_full().text_size(13).text_color(t.foreground)
-    .child(div().px(5).py(8).child(h_flex().id("agent").h(35).w_full().gap(7).rounded(9)
-      .items_center().justify_center().bg(colors.button).text_color(colors.ink).font_semibold()
-      .border_1().border_color(colors.line).cursor_pointer().hover(x=>x.bg(colors.hover))
-      .on_click(()=>activeSpace && !activeSpace.tabs.length?launch(activeSpace):
-        openOverlay({mod:"studio-new-menu",kind:"popup",frame:"none",width:250,height:512}))
-      .child(icon("message-square-plus",16,colors.marker))
-      .child("新对话")))
     .when(running.length>0,x=>x.child(activityList(t,running,colors)))
     .child(h_flex().pl(13).pr(listInset+buttonInset).h(38).items_center()
       .child(div().flex_1().text_size(12).font_semibold().text_color(t.muted).child("工作区"))
-      .child(action("folder","plus","添加","选择文件夹作为新工作区",cx=>cx.spawn(async()=>{
-        const folder=await pickFolder();
-        if(folder) run("space.new",{folder});
-      }))))
+      .child(frameAction(t,"folder","plus","添加","选择文件夹作为新工作区",cx=>cx.spawn(()=>addWorkspace(view)))))
     .child(v_flex().id("workspace-list").flex_1().min_h(0).overflow_y_scrollbar().px(listInset).children(rows))
     .child(h_flex().h(42).items_center().px(2)
-      .child(action("settings","sliders-horizontal","设置","打开 Herdr 设置",()=>run("app.settings")))
+      .child(frameAction(t,"settings","sliders-horizontal","设置","打开 Herdr 设置",()=>run("app.settings")))
       .child(div().flex_1())
-      .child(action("help","circle-help","","快捷键与帮助",()=>run("app.help"))));
+      .child(frameAction(t,"help","circle-help","","快捷键与帮助",()=>run("app.help"))));
 }

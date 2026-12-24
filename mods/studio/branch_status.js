@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { agents, checking, focused, openOverlay, panes, settings, shared, setShared, spaces, theme, window as host } from "herdr";
+import { agents, checking, focused, openOverlay, panes, settings, shared, setShared, spaces, window as host } from "herdr";
 import { workspaceFolder } from "./workspaces.js";
 import { icon } from "./ui.js";
 import { locate } from "./git.js";
@@ -100,8 +100,8 @@ export function watchGit(view,cx,force=false) {
   });
 }
 
-export function branchButton(view,button) {
-  const t=theme(),scope=view.gitScope,info=view.gitInfo,repo=info?.repo;
+export function branchButton(view,button,t) {
+  const scope=view.gitScope,info=view.gitInfo,repo=info?.repo;
   const label=repo?repo.label:info?.folders?.length?"选择仓库":info?.error?"Git 异常":
     view.loadingGit?"Git…":"无仓库";
   const path=repo?.cwd||info?.mirror?.root||scope?.cwd||"";
@@ -109,15 +109,15 @@ export function branchButton(view,button) {
   const name=info?.choice||alias||path.split(/[\\/]/).filter(Boolean).pop()||"工作区";
   const narrow=(view.barWidth||1320)<920;
   const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||repo?.label||"Git 分支"].join(" · ");
-  let anchor;
   return button.max_w(narrow?185:330)
     .px(8).rounded(5).cursor_pointer().hover(x=>x.bg(t.hover))
     .tooltip(tip).accessibility_label("切换 Git 分支 · "+label)
-    .on_mouse_down("left",e=>{anchor=e.bounds;})
+    .on_mouse_down("left",e=>{view.branchAnchor=e.bounds;})
     .on_click(()=>{
       const live=gitScope();
       if(!live || live.key!==scope?.key) return;
       const zoom=settings().zoom||1,width=364,height=branchHeight;
+      const anchor=view.branchAnchor;
       const at=anchor?{x:Math.max(4,anchor.x+anchor.width-width*zoom),
         y:Math.max(4,anchor.y-(height+8)*zoom)}:"pointer";
       openOverlay({mod:"studio",kind:"popup",frame:"none",at,width,height,props:{part:"branches",key:live.key,head:repo?.head,commit:repo?.commit}});

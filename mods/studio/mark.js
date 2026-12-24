@@ -12,10 +12,10 @@ export function annotate(view,cx) {
   const s=view.s, path=s.path, to=target();
   const page=s.page;
   if(s.data?.file && s.renderedPage!==page) return;
-  const version=()=>[s.data?.file,s.snapshot,s.revision,s.data?.text,s.raw,s.diff,s.interactive];
+  const version=()=>[s.data?.file,s.snapshot,s.revision,s.data?.text,s.data?.rows,s.raw,s.diff,s.interactive];
   const before=version();
   if(!to) return notify({title:"请先选择目标终端",level:"warning"});
-  const root=appHome(), id=String(Date.now())+String(Math.random()).slice(2);
+  const root=appHome(), id=String(Date.now())+String(Math.floor(Math.random()*1e9)).padStart(9,"0");
   const temporary=root+"/data/mark-"+id+".png";
   const title="标注 · "+nameOf(path)+(s.data?.count>1?" · 第 "+s.page+" 页":"")+" → "+focused().terminal;
   const current=()=>!view.closed && !view.recovery?.draft && !s.error && view.s===s && s.path===path && !s.browse && !s.draft && s.page===page &&
@@ -57,7 +57,7 @@ export function annotate(view,cx) {
     } finally {
       view.capture=null;
       view.marking=false;
-      cx.notify();
+      if(!view.closed) cx.notify();
       if(file===temporary || !file) await exec("/bin/rm",["-f",temporary]).catch(()=>{});
     }
   });

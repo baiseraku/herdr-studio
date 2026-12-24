@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -53,10 +54,11 @@ def static_links(data):
     count = len(root)
     for rel in list(root):
         target = rel.get("Target", "")
-        kind = rel.get("Type", "").split("/")[-1]
+        kind = rel.get("Type", "").split("/")[-1].lower()
         if (rel.get("TargetMode", "Internal") != "Internal"
                 or ":" in target or target.startswith("//") or "\\" in target
-                or kind in {"package", "oleObject", "control", "vbaProject"}):
+                or kind in {"package", "oleobject", "control", "vbaproject",
+                            "externallink", "olepackage", "vbadata"}):
             root.remove(rel)
     if not len(root):
         return None
@@ -65,6 +67,14 @@ def static_links(data):
     # Impress requires an unprefixed Relationships element.
     ET.register_namespace("", "http://schemas.openxmlformats.org/package/2006/relationships")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def read_bounded(archive, part, limit):
+    with archive.open(part) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        return None
+    return data
 
 
 # Impress treats native charts as embedded objects. Only enable chart import
@@ -78,8 +88,7 @@ def static_charts(source):
             parts = src.infolist()
             if not any("/charts/" in p.filename and p.filename.endswith(".xml") for p in parts):
                 return None
-            if sum(p.file_size for p in parts) > 256 * 1024 * 1024:
-                return None
+            budget = 256 * 1024 * 1024
             with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
                 for part in parts:
                     name = part.filename
@@ -87,11 +96,10 @@ def static_charts(source):
                     if "/embeddings/" in low or "/activex/" in low:
                         continue
                     if low.endswith((".xml", ".rels")):
-                        if part.file_size > 32 * 1024 * 1024:
+                        data = read_bounded(src, part, min(32 * 1024 * 1024, budget))
+                        if data is None or b"<!DOCTYPE" in data or b"\x00" in data:
                             return None
-                        data = src.read(part)
-                        if b"<!DOCTYPE" in data or b"\x00" in data:
-                            return None
+                        budget -= len(data)
                         if low.endswith(".rels"):
                             data = static_links(data)
                             if not data:
@@ -102,8 +110,12 @@ def static_charts(source):
                                 return None
                         out.writestr(name, data)
                     elif "/media/" in low or low.startswith("docprops/"):
-                        if low.endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".emf", ".wmf", ".tiff", ".svg")):
-                            out.writestr(name, src.read(part))
+                        if low.endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".emf", ".wmf", ".tiff")):
+                            data = read_bounded(src, part, budget)
+                            if data is None:
+                                return None
+                            budget -= len(data)
+                            out.writestr(name, data)
         return dest
     except (zipfile.BadZipFile, RuntimeError, ET.ParseError, ValueError):
         return None
@@ -119,13 +131,23 @@ def convert(binary, source, folder):
     source = charts or source
     # The generic headless backend can omit CJK glyphs from macOS system fonts.
     env = dict(os.environ, SAL_USE_VCLPLUGIN="osx")
-    result = subprocess.run([
+    proc = subprocess.Popen([
         str(binary), "-env:UserInstallation=" + profile.as_uri(), "--headless",
         "--norestore", "--nodefault", "--nologo", "--convert-to", "pdf:impress_pdf_Export",
         "--outdir", str(folder), str(source)
-    ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=90)
+    ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+       stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        returncode = proc.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        raise
     pdf = source.with_suffix(".pdf")
-    if result.returncode or not pdf.is_file() or pdf.is_symlink():
+    if returncode or not pdf.is_file() or pdf.is_symlink():
         raise PreviewError("无法转换演示文稿，请检查文件是否损坏或需要密码")
     with pdf.open("rb") as stream:
         if stream.read(5) != b"%PDF-":
@@ -151,15 +173,30 @@ def preview(source, machine="", cache=CACHE):
                 raise PreviewError(str(exc)) from exc
             stamp = (machine, str(source), hashlib.sha256(deck.read_bytes()).hexdigest())
         else:
+            if source.stat().st_size > 100 * 1024 * 1024:
+                raise PreviewError("演示文稿超过 100 MiB 预览上限")
             stamp = version(source)
         key = hashlib.sha256(json.dumps(("charts-v1", stamp)).encode()).hexdigest()
         target = cache / (key + ".pdf")
+        lock_path = cache / (key + ".lock")
         if target.is_file():
+            try:
+                os.utime(target, None)
+            except OSError:
+                pass
             return target
         # Concurrent opens of the same version share a single conversion.
-        with (cache / (key + ".lock")).open("a") as lock:
+        with lock_path.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                os.utime(lock_path, None)
+            except OSError:
+                pass
             if target.is_file():
+                try:
+                    os.utime(target, None)
+                except OSError:
+                    pass
                 return target
             if not machine:
                 shutil.copyfile(source, deck)
@@ -167,20 +204,33 @@ def preview(source, machine="", cache=CACHE):
                     raise PreviewError("演示文稿正在更新，请刷新重试")
             pdf = convert(binary, deck, work)
             os.replace(pdf, target)
+        cutoff = time.time() - 86400
         for old in cache.iterdir():
-            if old.suffix in (".pdf", ".lock") and old != target:
-                try:
-                    if old.stat().st_mtime < time.time() - 86400:
-                        old.unlink()
-                except OSError:
-                    pass
+            if old == target or old == lock_path:
+                continue
+            try:
+                if old.suffix == ".pdf" and old.stat().st_mtime < cutoff:
+                    old.unlink()
+                elif old.suffix == ".lock" and old.stat().st_mtime < cutoff:
+                    fd = os.open(old, os.O_RDWR | os.O_NOFOLLOW)
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        if os.fstat(fd).st_mtime < cutoff:
+                            old.unlink()
+                    except BlockingIOError:
+                        pass
+                    finally:
+                        os.close(fd)
+            except OSError:
+                pass
         return target
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        result = {"file": str(preview(Path(sys.argv[1]), sys.argv[2]))}
+        machine = sys.argv[2] if len(sys.argv) > 2 else ""
+        result = {"file": str(preview(Path(sys.argv[1]), machine))}
     except PreviewError as exc:
         result = {"error": str(exc)}
     except subprocess.TimeoutExpired:

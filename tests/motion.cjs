@@ -10,7 +10,7 @@ const handlers={
   div:()=>elem,theme:()=>({}),checking:()=>false,layoutOptions:()=>({}),
   window:{viewport_size:()=>({width})},settings:()=>({zoom}),layout:()=>tree,
   Date:{now:()=>now},shared:()=>saved,setShared:(_,v)=>saved=v,
-  selectCard:(_,card)=>cards.push(card),
+  selectCard:(_,card)=>cards.push(card),syncTexture:()=>{},
   run:(cmd,{id,...params})=>{
     const n=tree.children[0].children.find(c=>c.id===id);
     if(cmd==="layout.resize") {
@@ -62,7 +62,13 @@ const settle=async toggle=>{
   width=810;transition(view,cx);
   while(pending.length) await Promise.all(pending.splice(0));
   assert.equal(saved.active,"terminal");
-  adapt(view,cx,"preview");view.closed=true;
-  await Promise.all(pending.splice(0));assert(!moving());assert(!view.move);
+  // Extreme narrow width (free <= 88) keeps preview collapsed when switching to preview.
+  width=120;zoom=1;side.hidden=true;
+  await settle("preview");
+  assert(terminal.hidden);assert(!strip.hidden);
+  // Closing mid-exit clears studio.compact so no stale state lingers.
+  width=1300;adapt(view,cx);view.closed=true;
+  await Promise.all(pending.splice(0));
+  assert(!moving());assert(!view.move);assert.equal(saved,null);
   console.log("Narrow cards, animated reversal, zoom, hidden sidebar and wide layout restoration passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

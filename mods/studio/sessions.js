@@ -25,7 +25,7 @@ export function retire(pair) {
 export function prune(view) {
   for(const [key,pair] of view.sessions) {
     if(view.sessions.size<=24) break;
-    if(pair===view.pair || pair.mine.draft || pair.remote?.draft) continue;
+    if(pair===view.pair || pair.mine.draft || pair.remote?.draft || pair.mine.transfer || pair.remote?.transfer) continue;
     retire(pair);
     view.sessions.delete(key);
   }

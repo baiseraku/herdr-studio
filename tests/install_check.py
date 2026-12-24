@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 import tempfile
 sys.path.insert(0,str(Path.cwd()))
@@ -8,24 +9,41 @@ Path('.cache').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     root=Path(tmp)
     (root/'mods/cockpit/icons').mkdir(parents=True)
-    for menu in ('menu','new-menu'):
-        (root/'mods'/menu).mkdir()
-        (root/'mods'/menu/'main.js').write_text('export default class Menu {}')
+    (root/'mods/menu').mkdir()
+    (root/'mods/menu/main.js').write_text('export default class Menu {}')
     (root/'layouts').mkdir()
     original=root/'layouts/main.json'
     original.write_text('{"children":[]}')
+    keys=root/'keys.json'
+    custom={'global':{'cmd-n':'space.new'}, 'layout:studio':{'cmd-n':'other.command'}}
+    keys.write_text(json.dumps(custom))
+    assert install.workspace_keys(root) is None
+    keys.write_text('{"global":{"cmd-n":"other.command"}}')
+    assert install.workspace_keys(root) is None
+    keys.write_text('{"global":{"cmd-n":"space.new"},"layout:studio":null}')
+    assert install.workspace_keys(root) is None
+    keys.write_text('{"global":{"cmd-n":"space.new"},"layout:studio":{"cmd-j":"other.command"}}')
     install.install(root,Path('/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns'))
-    for menu in ('menu','new-menu'):
-        folder=root/'mods'/('studio-'+menu)
-        assert (folder/'native.js').read_text()=='export default class Menu {}'
-        assert (folder/'popup.js').read_bytes()==Path('mods/studio/popup.js').read_bytes()
-        assert (folder/'main.js').is_file() and (folder/'mod.json').is_file()
+    assert json.loads(keys.read_text())=={'global':{'cmd-n':'space.new'},
+        'layout:studio':{'cmd-j':'other.command','cmd-n':'studio.add-workspace'}}
+    folder=root/'mods/studio-menu'
+    assert (folder/'native.js').read_text()=='export default class Menu {}'
+    assert (folder/'popup.js').read_bytes()==Path('mods/studio/popup.js').read_bytes()
+    assert (folder/'main.js').is_file() and (folder/'mod.json').is_file()
+    assert not (root/'mods/studio-new-menu').exists()
+    for kind in ('paper','grain'):
+        png=root/'backgrounds'/('studio-'+kind+'-v5.png')
+        assert png.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+        assert png.read_bytes()==(install.BUILD/png.name).read_bytes()
     assert original.read_text()=='{"children":[]}'
     for name in ('main.js','mod.json'):
         assert (root/'mods/studio-home'/name).read_bytes()==(Path('mods/studio-home')/name).read_bytes()
     for name in ('changes.js','review.js','git_history.py','git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','transfer.js'):
         assert (root/'mods/studio'/name).is_file()
     assert (root/'layouts/studio.json').read_bytes()==Path('layouts/studio.json').read_bytes()
+    for name in ('nordic-winter', 'nordic-winter-light'):
+        theme=Path('themes', name+'.json')
+        assert (root/theme).read_bytes()==theme.read_bytes()
     print("isolated install passed")
     from unittest.mock import patch
     import os
@@ -38,6 +56,8 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     saved=install.install(root,icon)
     assert (saved/'layouts/studio.json').read_text()=='custom layout'
     assert (saved/'themes/studio-dark.json').read_text()=='custom theme'
+    assert (root/'backups').stat().st_mode & 0o777 == 0o700
+    assert saved.stat().st_mode & 0o777 == 0o700
     assert install.install(root,icon) is None
     layout.write_text('again')
     dark.write_text('also changed')

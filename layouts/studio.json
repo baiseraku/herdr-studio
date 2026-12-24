@@ -23,6 +23,27 @@
     "studio"
   ],
   "options": {
+    "texture": {
+      "kind": "choice",
+      "label": "背景纹理",
+      "description": "切换主题时自动匹配，也可手动选择。",
+      "default": "plain",
+      "choices": [
+        { "value": "plain", "label": "纯色" },
+        { "value": "paper", "label": "纸纹" },
+        { "value": "grain", "label": "胶片" }
+      ],
+      "set": {
+        "paper": {
+          "workspace": { "background": { "image": "backgrounds/studio-paper-v5.png", "fit": "cover" } },
+          "status": { "background": { "image": "backgrounds/studio-paper-v5.png", "fit": "cover" } }
+        },
+        "grain": {
+          "workspace": { "background": { "image": "backgrounds/studio-grain-v5.png", "fit": "cover" } },
+          "status": { "background": { "image": "backgrounds/studio-grain-v5.png", "fit": "cover" } }
+        }
+      }
+    },
     "card_shadow": {
       "kind": "choice",
       "label": "聚焦卡片",

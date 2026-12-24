@@ -21,6 +21,11 @@ async function repository(at) {
   const info=await git(at,["rev-parse","--show-toplevel","--absolute-git-dir"]);
   if(info.code!==0) {
     if(/not a git repository|不是.*[Gg]it.*仓库/i.test(info.stderr)) return null;
+    if(info.code===128) {
+      const exists=await exec("sh",["-c",'test -d "$1" && test -r "$1"',"studio",at.cwd],
+        {on:at.on,timeout:4000}).catch(()=>null);
+      if(exists?.code===0) return null;
+    }
     throw Error(info.stderr.trim()||"无法读取 Git 仓库");
   }
   const paths=output(info).split(/\r?\n/);
@@ -66,7 +71,12 @@ export async function locate(scope,choice,details=false,binding,query) {
   const repo=await repository(scope);
   if(repo) return {repo};
   const script='for d in */; do [ ! -L "${d%/}" ] && [ -e "$d.git" ] && printf "%s\\0" "${d%/}"; done; exit 0';
-  const result=await exec("sh",["-c",script],{cwd:scope.cwd,on:scope.on,timeout:8000});
+  let result;
+  try {
+    result=await exec("sh",["-c",script],{cwd:scope.cwd,on:scope.on,timeout:8000});
+  } catch {
+    throw Error("无法扫描子目录中的 Git 仓库");
+  }
   const folders=output(result).split("\0").filter(Boolean).sort();
   if(!folders.includes(choice)) return {folders};
   const cwd=scope.cwd.replace(/\/$/,"")+"/"+choice;

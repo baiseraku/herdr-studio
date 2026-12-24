@@ -68,5 +68,15 @@ async function frame(){
   list=[]; // native Close between render and the deferred callback
   await task;
   assert.deepEqual(calls,[]);
+  // Duplicate home tabs are closed rather than ping-pong moved forever.
+  const home2={id:"home2",index:1,settled:true};
+  list=[{...space,tabs:[home2,tab,{...home,index:3}]}];
+  all=[{...mod,tab:"home2"},real,mod];
+  assert.deepEqual(await frame(),[["tab.close",{id:"home2"}]]);
+  // Stale adding entry expires so a failed tab.new can be retried.
+  view.adding.set("s",Date.now()-6000);
+  list=[{...space,tabs:[tab]}];
+  all=[real];
+  assert.deepEqual(await frame(),[["tab.new",{space:"s",mod:"studio-home",name:"工作区首页",focus:false}]]);
   console.log("Workspace retention, split, rename, offline, reload and explicit Close passed");
 })();

@@ -17,7 +17,7 @@ import { startMotion, stopMotion, transition, moving, rail } from "./motion.js";
 import { startStatus, status } from "./status.js";
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, focused, panes, home, theme, settings, exec, watchFolder, shared, setShared, checking, run, notify } from "herdr";
+import { spaces, focused, panes, home, theme, settings, exec, watchFolder, shared, setShared, checking, run, notify, layout, window as host } from "herdr";
 import { files, initFilter, toolbar } from "./files.js";
 import { action } from "./ui.js";
 import { sidebar, brand, terminalHeader } from "./side.js";
@@ -137,18 +137,18 @@ export default class Studio extends View {
     cx.spawn(async cx=>{
       if(s.remote) {
         await listMirror(s,dir,serial);
-        cx.notify();
+        if(!this.closed && serial===s.listId) cx.notify();
         return;
       }
       try {
-        const script='cd "$1" || exit 1; for p in *; do [ -e "$p" ] || continue; if [ -d "$p" ]; then [ ! -L "$p" ] || continue; printf "d%s\\0" "$p"; elif [ -f "$p" ]; then printf "f%s\\0" "$p"; fi; done; exit 0';
+        const script='cd -- "$1" || exit 1; for p in *; do [ -e "$p" ] || continue; if [ -d "$p" ]; then [ ! -L "$p" ] || continue; printf "d%s\\0" "$p"; elif [ -f "$p" ]; then printf "f%s\\0" "$p"; fi; done; exit 0';
         const r=await exec("sh",["-c",script,"studio",dir],{on:s.on});
         if(r.code!==0) throw Error();
         if(serial!==s.listId) return;
         s.entries=r.stdout.split("\0").filter(Boolean).sort();
         s.listError=null;
       } catch { if(serial===s.listId) s.listError="无法读取目录"; }
-      cx.notify();
+      if(!this.closed && serial===s.listId) cx.notify();
     });
   }
   open(path,cx,manual=true) {
@@ -199,7 +199,7 @@ export default class Studio extends View {
           return;
         }
         const page=s.page;
-        const data=await read(path,s.on,page,s.raw,s.diff,mode==="page"?s.data?.deck:null);
+        const data=await read(path,s.on,page,s.raw,s.diff,mode==="page" && !s.error?s.data?.deck:null);
         if(serial!==s.serial) return;
         if(s.diff && s.editor && data.notice) {s.editor.release();s.editor=null;}
         if(s.editor && data.text!==undefined && (s.data?.text!==data.text || !!s.data?.cut!==!!data.cut))
@@ -244,7 +244,12 @@ export default class Studio extends View {
             if(s.diff && paths.some(p=>/\/\.git\/(HEAD|index|packed-refs|refs\/.*)$/.test(p))) paths=[];
             if(paths.length && paths.every(p=>p!==root && p!==s.path && ignore.test(p.slice(root.length+1)))) continue;
           } catch { pending=null; await cx.sleep(4000); }
-        } else await cx.sleep(4000);
+        } else {
+          await cx.sleep(4000);
+          if(id!==this.generation) return;
+          if(this.width<210 || host()?.visible===false ||
+              layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) continue;
+        }
         if(id!==this.generation) return;
         await cx.sleep(180);
         if(id!==this.generation) return;
@@ -266,6 +271,9 @@ export default class Studio extends View {
     if(this.move) stopMotion(this);
     this.gitTimer?.cancel();
     this.quotaTimer?.cancel();
+    this.lidControlTimer?.cancel();
+    this.lidWatchTimer?.cancel();
+    this.filter?.release();
     this.search?.release();
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
@@ -295,6 +303,7 @@ export default class Studio extends View {
       return div().relative().size_full().child(transition(this,cx)).child(status(this));
     }
     if(props()?.part==="brand") return brand().on_size_change((size,cx)=>{
+      if(typeof host==="function" && host()?.active===false) return;
       cx.spawn(async()=>setShared("studio.sideWidth",size.width));
     });
     if(props()?.part==="sessions") return sidebar(this);
@@ -305,7 +314,7 @@ export default class Studio extends View {
     syncWeb(this,cx);
     const t=theme(),s=this.s;
     const body=v_flex().id("studio").size_full().min_h(0).overflow_hidden().text_size(13).text_color(t.foreground)
-      .on_size_change((size,cx)=>{this.width=size.width/settings().zoom;cx.notify();});
+      .on_size_change((size,cx)=>{this.width=size.width/(settings().zoom||1);cx.notify();});
 
     if(this.width<210) {
       if(shared("studio.compact")?.active) return body.child(rail(false));
@@ -347,11 +356,11 @@ export default class Studio extends View {
           .child(action("diff","file-diff",this.width<350?"":s.diff?"返回":"差异","与 Git HEAD 比较",cx=>{
             s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;s.error=null;this.load(cx);
           },s.diff)))
-        .when(!s.browse && s.data?.count>1,x=>x
+        .when(!s.browse && !s.error && s.data?.count>1,x=>x
           .child(action("prev","chevron-left","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx,"page");}))
           .child(div().child(s.page+" / "+s.data.count))
           .child(action("next","chevron-right","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx,"page");})))
-        .when(!s.browse && !!s.data?.file,x=>x
+        .when(!s.browse && !s.error && !!s.data?.file,x=>x
           .child(action("minus","","−","缩小",()=>zoomTo(s,s.zoom-.25)))
           .child(action("scale","",Math.round(s.zoom*100)+"%","恢复居中并适应窗口",()=>recenter(s)))
           .child(action("plus","plus","","放大",()=>zoomTo(s,s.zoom+.25))))

@@ -225,7 +225,7 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
         textInput = input
         addSubview(field)
         placeTextField(input)
-        window?.makeFirstResponder(field)
+        if textInput != nil { window?.makeFirstResponder(field) }
     }
 
     private func placeTextField(_ input: TextInput) {

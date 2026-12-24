@@ -1,3 +1,4 @@
+import { frameTheme } from "./frame.js";
 import { branchButton, startGit } from "./branch_status.js";
 import { serviceState, lidActive, watchLid } from "./services.js";
 import { icon } from "./ui.js";
@@ -103,19 +104,19 @@ function statusItem(id) {
   return h_flex().id(id).h(26).flex_none().items_center().gap(6).text_size(12);
 }
 
-function separator() {
-  return div().flex_none().w(1).h(14).mx(6).bg(theme().border);
+function separator(t) {
+  return div().flex_none().w(1).h(14).mx(6).bg(t.border);
 }
 
-function control(mod,label,state,color,tip) {
-  const t=theme();
+function control(view,t,mod,label,state,color,tip) {
   const isAwake=mod==="task-awake",height=isAwake?258:170;
-  let anchor;
+  view.anchors??={};
   return statusItem(mod).px(8).rounded(5)
     .cursor_pointer().hover(x=>x.bg(t.hover)).tooltip(tip)
-    .on_mouse_down("left",e=>{anchor=e.bounds;})
+    .on_mouse_down("left",e=>{view.anchors[mod]=e.bounds;})
     .on_click(()=>{
       const zoom=settings().zoom||1;
+      const anchor=view.anchors[mod];
       const at=anchor?{x:anchor.x,y:Math.max(0,anchor.y-(height+8)*zoom)}:"pointer";
       openOverlay({mod:"studio",kind:"popup",frame:"none",at,width:344,height,
         props:{part:"controls",panel:isAwake?"awake":"remote"}});
@@ -126,7 +127,7 @@ function control(mod,label,state,color,tip) {
 }
 
 export function status(view) {
-  const t=theme(),small=(view.barWidth||1320)<1230;
+  const t=frameTheme(theme(),settings()),small=(view.barWidth||1320)<1230;
   const {state,task,tunnel}=serviceState(),lid=lidActive(view.lid);
   const remote={online:"在线",connecting:"连接中",off:"关闭",missing:"未运行",error:"异常"}[state]||"未知";
   const holding=task==="holding";
@@ -143,12 +144,15 @@ export function status(view) {
   const tip=note+(oldest?" · 最早采样 "+stamp(oldest):"")+"\n点击重新读取 Ferret 快照";
   return h_flex().id("studio-status").size_full().min_w(0).items_center().px(8)
     .text_size(12).text_color(t.foreground)
-    .on_size_change((size,cx)=>{view.barWidth=size.width;cx.notify();})
-    .child(control("aliyun-relay","远程",remote,state==="online"?t.done:state==="error"?t.blocked:t.dim,
+    .on_size_change((size,cx)=>{
+      const w=size.width/(settings().zoom||1);
+      if(view.barWidth!==w) {view.barWidth=w;cx.notify();}
+    })
+    .child(control(view,t,"aliyun-relay","远程",remote,state==="online"?t.done:state==="error"?t.blocked:t.dim,
       "Herdr 远程隧道 · "+remote+"\n点击管理隧道"))
-    .child(control("task-awake","防休眠",awake,lid||holding||tunnel?t.done:t.dim,
+    .child(control(view,t,"task-awake","防休眠",awake,lid||holding||tunnel?t.done:t.dim,
       "远程防休眠 · "+(tunnel?"生效":"未生效")+"\n任务防休眠 · "+(holding?"生效":task==="waiting"?"等待任务":"未运行")+"\n合盖不休眠 · "+(lid?"仅本次":"已关闭")+"\n点击管理防休眠"))
-    .child(separator())
+    .child(separator(t))
     .child(h_flex().id("quota-strip").h(26).flex_1().min_w(0).items_center().overflow_x_scroll().gap(small?14:20)
       .child(statusItem("quota-refresh").rounded(5).px(6).hover(x=>x.bg(t.hover)).text_color(color)
         .cursor_pointer().tooltip(tip).accessibility_label("刷新额度 · "+note)
@@ -157,6 +161,6 @@ export function status(view) {
         statusItem("quota-"+c.id).tooltip(detail(c))
           .child(div().font_semibold().child((small && c.id==="agy"?"AGY":names[c.id])+(stale<cards.length && !fresh(c)?"*":"")))
           .child(div().text_color(fresh(c)?t.foreground:t.muted).child(summary(c))))))
-    .child(separator())
-    .child(branchButton(view,statusItem("git-branch")));
+    .child(separator(t))
+    .child(branchButton(view,statusItem("git-branch"),t));
 }

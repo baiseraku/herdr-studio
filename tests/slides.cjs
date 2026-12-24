@@ -47,6 +47,13 @@ async function load(mode) {
   }
   fail=true;
   await assert.rejects(read("/bad.pptx",null,1),/无法生成预览/);
+  // An errored remote slide must not revive stale snapshot or deck on page navigation.
+  const staleState=v.s={path:"/project/test.pptx",remote:true,snapshot:"/cache/stale.pptx",
+    error:"离线",page:2,data:{deck:"/cache/stale.pdf",count:8}};
+  let requested=false;
+  const mf=setup("mirror","mirrorFile",{request:async()=>{requested=true;throw Error("still offline");}}).mirrorFile;
+  await assert.rejects(mf(staleState,1,"page"),/still offline/);
+  assert.ok(requested);
   const pdf=await read("/ordinary.pdf",null,2);
   assert.equal(pdf.file,"data/studio/slide2.png");
   assert.equal(pdf.deck,null);

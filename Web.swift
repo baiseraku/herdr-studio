@@ -25,9 +25,12 @@ final class Preview: NSObject, WKNavigationDelegate {
     let web: WKWebView
     var last: Slot?
     var hostID: Int?
+    var allowedDir: URL?
+    var currentURL: URL?
     var scroll = NSPoint.zero
     var misses = 0
     var captured: String?
+    var activateToken: NSObjectProtocol?
 
     init(state: URL, token: String) {
         self.state = state
@@ -42,16 +45,34 @@ final class Preview: NSObject, WKNavigationDelegate {
         panel.hasShadow = false
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
         web.navigationDelegate = self
+        activateToken = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == "dev.herdr.app",
+                  self.panel.isVisible, let number = self.hostID else { return }
+            self.panel.order(.above, relativeTo: number)
+        }
+    }
+
+    deinit {
+        if let token = activateToken {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
     }
 
     func locate(_ slot: Slot) -> (Int, NSRect)? {
-        guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first,
-              !host.isHidden, let screen = NSScreen.screens.first,
+        let hosts = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app")
+            .filter { !$0.isHidden }
+        let pids = Set(hosts.map(\.processIdentifier))
+        guard !pids.isEmpty, let screen = NSScreen.screens.first,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { return nil }
         var matches: [(Int,NSRect)] = []
-        for w in windows where w["kCGWindowOwnerPID"] as? Int32 == host.processIdentifier
-                              && w["kCGWindowLayer"] as? Int == 0 {
+        for w in windows {
+            guard let pid = w["kCGWindowOwnerPID"] as? Int32, pids.contains(pid),
+                  w["kCGWindowLayer"] as? Int == 0 else { continue }
             guard let b = w["kCGWindowBounds"] as? [String: CGFloat],
                   let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
                   let number = w["kCGWindowNumber"] as? Int,
@@ -80,16 +101,20 @@ final class Preview: NSObject, WKNavigationDelegate {
             return
         }
         if panel.frame != rect { panel.setFrame(rect, display: true) }
-        if !panel.isVisible || hostID != number || !panel.isKeyWindow {
+        if !panel.isVisible || hostID != number {
             panel.order(.above, relativeTo: number)
             hostID = number
         }
-        if let id = slot.capture, id != captured, !id.isEmpty, id.allSatisfy({ $0.isNumber }),
+        if let id = slot.capture, id != captured, !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }),
            last?.path == slot.path, last?.revision == slot.revision, !web.isLoading {
             captured = id
             let output = state.deletingLastPathComponent().appendingPathComponent("mark-\(id).png")
+            let stateURL = state
             web.takeSnapshot(with: nil) { image, _ in
-                guard let data = image?.tiffRepresentation,
+                guard let currentBytes = try? Data(contentsOf: stateURL),
+                      let current = try? JSONDecoder().decode(Slot.self, from: currentBytes),
+                      current.capture == id,
+                      let data = image?.tiffRepresentation,
                       let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
                 else { return }
                 try? png.write(to: output, options: .atomic)
@@ -98,11 +123,15 @@ final class Preview: NSObject, WKNavigationDelegate {
         if last?.path != slot.path || last?.revision != slot.revision {
             let same = last?.path == slot.path
             last = slot
-            let url = URL(fileURLWithPath: slot.path).standardizedFileURL
-            guard ["html","htm"].contains(url.pathExtension.lowercased()) else { exit(2) }
+            let url = URL(fileURLWithPath: slot.path).resolvingSymlinksInPath().standardizedFileURL
+            let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            guard regular, ["html","htm"].contains(url.pathExtension.lowercased()) else { exit(2) }
+            let dir = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            allowedDir = dir
+            currentURL = url
             let load = { [weak self] in
-                guard let self, self.last?.revision == slot.revision else { return }
-                self.web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                guard let self, self.last?.path == slot.path, self.last?.revision == slot.revision else { return }
+                self.web.loadFileURL(url, allowingReadAccessTo: dir)
             }
             scroll = .zero
             if same {
@@ -117,8 +146,10 @@ final class Preview: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if scroll != .zero {
-            webView.evaluateJavaScript("window.scrollTo(\(scroll.x),\(scroll.y))")
+        let target = scroll
+        scroll = .zero
+        if target != .zero {
+            webView.evaluateJavaScript("window.scrollTo(\(target.x),\(target.y))")
         }
         if CommandLine.arguments.contains("--verify") {
             webView.evaluateJavaScript("[document.title, getComputedStyle(document.body).backgroundColor, document.querySelector('canvas')?.width || 0].join('|')") { value, _ in
@@ -130,15 +161,27 @@ final class Preview: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        guard let url = action.request.url, action.targetFrame != nil else {
+            decisionHandler(.cancel)
+            return
+        }
         if action.targetFrame?.isMainFrame == true {
-            decisionHandler(url.isFileURL ? .allow : .cancel)
+            guard url.isFileURL, let dir = allowedDir else {
+                decisionHandler(.cancel)
+                return
+            }
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+            let prefix = dir.path.hasSuffix("/") ? dir.path : dir.path + "/"
+            let inside = resolved == currentURL || resolved.path == dir.path || resolved.path.hasPrefix(prefix)
+            let isHTML = ["html", "htm"].contains(resolved.pathExtension.lowercased())
+            decisionHandler(inside && isHTML ? .allow : .cancel)
         } else {
-            decisionHandler(["https","http","file","about","data","blob"].contains(url.scheme ?? "") ? .allow : .cancel)
+            decisionHandler(["file","about","data","blob"].contains(url.scheme?.lowercased() ?? "") ? .allow : .cancel)
         }
     }
 }
 
+guard CommandLine.arguments.count >= 3 else { exit(2) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let preview = Preview(state: URL(fileURLWithPath: CommandLine.arguments[1]), token: CommandLine.arguments[2])

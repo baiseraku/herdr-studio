@@ -10,6 +10,10 @@ import sys
 LIMIT = 1048576
 
 
+class ConflictError(ValueError):
+    pass
+
+
 def verify(parent, name, expected):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     with os.fdopen(fd, "rb") as stream:
@@ -20,7 +24,7 @@ def verify(parent, name, expected):
         current = os.stat(name, dir_fd=parent, follow_symlinks=False)
         if (digest != expected or not os.path.samestat(info, current)
                 or current.st_ctime_ns != info.st_ctime_ns):
-            raise ValueError("File changed")
+            raise ConflictError("File changed")
         return info
 
 
@@ -47,7 +51,7 @@ def commit(args, data):
             # Recheck content after staging even for same-size, same-mtime rewrites.
             now = verify(parent, path.name, args["sha256"])
             if not os.path.samestat(before, now) or now.st_ctime_ns != before.st_ctime_ns:
-                raise ValueError("File changed during save")
+                raise ConflictError("File changed during save")
             os.replace(tmp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
             verify(parent, path.name, hashlib.sha256(data).hexdigest())
         finally:
@@ -63,4 +67,8 @@ def commit(args, data):
 if __name__ == "__main__":
     stream = sys.stdin.buffer
     request = json.loads(stream.readline())
-    print(json.dumps(commit(request["args"], stream.read(LIMIT + 1))))
+    try:
+        result = commit(request["args"], stream.read(LIMIT + 1))
+    except ConflictError:
+        result = {"error": "远端文件已变化，未覆盖"}
+    print(json.dumps(result, ensure_ascii=False))

@@ -29,18 +29,26 @@ def consume(cache, directory):
     try:
         data = []
         for file in files:
-            info = file.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
-                raise ValueError("Invalid draft")
-            content = file.read_bytes()
-            if b"\0" in content or len(content.decode("utf-8")) > 400000:
+            fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
+                    raise ValueError("Invalid draft")
+                content = stream.read(LIMIT + 1)
+            if len(content) > LIMIT or b"\0" in content or len(content.decode("utf-8")) > 400000:
                 raise ValueError("Invalid text")
             data.append(content)
         return data
     finally:
         for path in files:
-            path.unlink(missing_ok=True)
-        folder.rmdir()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
 
 
 def save(ws, rel, key, original, modified, binding, ops):

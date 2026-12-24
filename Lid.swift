@@ -7,6 +7,7 @@ let folder = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/C
 let note = folder.appendingPathComponent("state")
 let stop = folder.appendingPathComponent("stop")
 let lock = folder.appendingPathComponent("session.lock")
+let owned = folder.appendingPathComponent("owned")
 
 func powerAllowed(ac: Bool?, percent: Int?, thermal: ProcessInfo.ThermalState) -> Bool {
     (ac == true || (percent ?? 0) > 20) && thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue
@@ -74,13 +75,24 @@ func report() throws {
     let machine = Machine()
     let fd = sessionLock()
     if fd >= 0 { close(fd) }
+    let running = fd == -2
+    if !running && machine.disabled == false {
+        try? files.removeItem(at: owned)
+    }
     struct State: Encodable {
         let machine: Machine
         let running: Bool
+        let owned: Bool
         let message: String
     }
-    let message = (try? String(contentsOf: note, encoding: .utf8)) ?? ""
-    let state = State(machine: machine, running: fd == -2, message: fd == -1 ? "无法读取合盖状态" : message)
+    var message = (try? String(contentsOf: note, encoding: .utf8)) ?? ""
+    if !running && (message == "active" || message == "pending") {
+        message = ""
+        try? publish("")
+    }
+    let hasOwned = !running && machine.disabled == true && files.fileExists(atPath: owned.path)
+    let state = State(machine: machine, running: running, owned: hasOwned,
+                      message: fd == -1 ? "无法读取合盖状态" : message)
     print(String(decoding: try JSONEncoder().encode(state), as: UTF8.self))
 }
 
@@ -109,12 +121,53 @@ func authorizationScript() -> String {
     return code
 }
 
+func restoreAuthorizationScript() -> String {
+    let command = "/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/pmset -a disablesleep 0"
+    let escaped = command.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+    return "do shell script \"\(escaped)\" with administrator privileges with prompt \"恢复 macOS 系统睡眠设置？\""
+}
+
+func restore() throws {
+    let fd = sessionLock()
+    if fd == -2 { return }
+    if fd >= 0 { close(fd) }
+    guard Machine().disabled == true else {
+        try? files.removeItem(at: owned)
+        try? publish("")
+        return
+    }
+    var error: NSDictionary?
+    guard NSAppleScript(source: restoreAuthorizationScript())?.executeAndReturnError(&error) != nil,
+          error == nil else {
+        return try publish("未获得授权，系统睡眠仍被禁用")
+    }
+    for _ in 0..<30 {
+        if Machine().disabled == false { break }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    if Machine().disabled == false {
+        try? files.removeItem(at: owned)
+        try? publish("")
+    } else {
+        try publish("系统未确认恢复睡眠，请重试")
+    }
+}
+
 func displaySleep() -> Bool {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
     process.arguments = ["displaysleepnow"]
     do { try process.run() } catch { return false }
-    process.waitUntilExit()
+    let deadline = Date(timeIntervalSinceNow: 5)
+    while process.isRunning && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    if process.isRunning {
+        process.terminate()
+        process.waitUntilExit()
+        return false
+    }
     return process.terminationStatus == 0
 }
 
@@ -138,8 +191,9 @@ struct LidCycle {
     }
 }
 
-final class Wake {
+final class Wake: @unchecked Sendable {
     var received = false
+    var stopped = false
 }
 
 func monitor() throws {
@@ -154,6 +208,16 @@ func monitor() throws {
     }
     try publish("pending")
     let wake = Wake()
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGINT, SIG_IGN)
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    termSource.setEventHandler { wake.stopped = true }
+    termSource.resume()
+    defer { termSource.cancel() }
+    let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    intSource.setEventHandler { wake.stopped = true }
+    intSource.resume()
+    defer { intSource.cancel() }
     let center = NSWorkspace.shared.notificationCenter
     let token = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
         _ in wake.received = true
@@ -173,8 +237,19 @@ func monitor() throws {
         Thread.sleep(forTimeInterval: 0.1)
     }
     guard Machine().disabled == true else { return try publish("系统未确认开启，请重试") }
+    try? Data().write(to: owned, options: .atomic)
+    chmod(owned.path, 0o600)
+    defer {
+        for _ in 0..<30 {
+            if Machine().disabled == false { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if Machine().disabled == false {
+            try? files.removeItem(at: owned)
+        }
+    }
     try publish("active")
-    while !host.isTerminated && !files.fileExists(atPath: stop.path) {
+    while !host.isTerminated && !wake.stopped && !files.fileExists(atPath: stop.path) {
         let state = Machine()
         guard state.disabled == true else { return try publish("系统睡眠设置已改变") }
         guard state.safe else { return try publish("电量偏低、过热或传感器异常，已停止") }
@@ -190,7 +265,7 @@ func monitor() throws {
 
 func launch() throws {
     let process = Process()
-    process.executableURL = Bundle.main.executableURL
+    process.executableURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
     process.arguments = ["monitor"]
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
@@ -209,8 +284,20 @@ do {
     switch CommandLine.arguments.dropFirst().first {
     case "monitor": try monitor()
     case "start": try launch(); try report()
-    case "stop": try Data().write(to: stop); try report()
+    case "stop":
+        try Data().write(to: stop, options: .atomic)
+        for _ in 0..<30 {
+            let fd = sessionLock()
+            if fd >= 0 { close(fd) }
+            if fd != -2 && Machine().disabled != true { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        try report()
+    case "restore": try restore(); try report()
     case "status": try report()
     default: exit(2)
     }
-} catch { exit(1) }
+} catch {
+    try? FileHandle.standardError.write(contentsOf: Data("\(error)\n".utf8))
+    exit(1)
+}

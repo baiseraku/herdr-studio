@@ -27,6 +27,7 @@ class Slides(unittest.TestCase):
                 deck.writestr("ppt/embeddings/data.xlsx", b"hidden")
                 deck.writestr("ppt/vbaProject.bin", b"macro")
                 deck.writestr("ppt/media/image.png", b"picture")
+                deck.writestr("ppt/media/icon.svg", b"<svg/>")
             original = source.read_bytes()
             with zipfile.ZipFile(slides.static_charts(source)) as cleaned:
                 self.assertEqual(set(cleaned.namelist()), {
@@ -48,16 +49,31 @@ class Slides(unittest.TestCase):
             source.write_bytes(b"first")
             cache = Path(tmp) / "cache"
 
+            code = 0
+
+            class FakeProc:
+                pid = 12345
+
+                def __init__(self, args, **kwargs):
+                    self.returncode = None
+                    export(args, **kwargs)
+
+                def wait(self, timeout=None):
+                    self.returncode = code
+                    return code
+
             def export(args, **kwargs):
                 self.assertEqual(kwargs["env"]["SAL_USE_VCLPLUGIN"], "osx")
+                self.assertTrue(kwargs.get("start_new_session"))
                 copy = Path(args[-1])
                 self.assertNotEqual(copy, source)
                 self.assertTrue((copy.parent/"profile/user/registrymodifications.xcu").exists())
-                copy.with_suffix(".pdf").write_bytes(b"%PDF-" + copy.read_bytes())
-                return slides.subprocess.CompletedProcess(args, 0)
+                if write_pdf:
+                    copy.with_suffix(".pdf").write_bytes(b"%PDF-" + copy.read_bytes())
 
+            write_pdf = True
             with patch.object(slides, "office", return_value="soffice"), \
-                 patch.object(slides.subprocess, "run", side_effect=export) as invoke:
+                 patch.object(slides.subprocess, "Popen", side_effect=FakeProc) as invoke:
                 first = slides.preview(source, cache=cache)
                 self.assertEqual(first, slides.preview(source, cache=cache))
                 self.assertEqual(invoke.call_count, 1)
@@ -69,8 +85,7 @@ class Slides(unittest.TestCase):
                 with patch.object(transfer, "transfer", side_effect=transfer.TransferError("offline")):
                     with self.assertRaisesRegex(slides.PreviewError, "offline"):
                         slides.preview(source, "remote", cache)
-                invoke.side_effect = None
-                invoke.return_value = slides.subprocess.CompletedProcess([], 0)
+                write_pdf = False
                 source.write_bytes(b"bad")
                 with self.assertRaises(slides.PreviewError):
                     slides.preview(source, cache=cache)

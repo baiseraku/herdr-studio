@@ -1,4 +1,4 @@
-import { appHome, checking, exec, home, readTextFile, setShared, shared, terminals, writeTextFile } from "herdr";
+import { appHome, checking, exec, home, readTextFile, setShared, shared, terminals, writeTextFile, window as host } from "herdr";
 
 const relayKey="aliyun-relay.enabled";
 const services={
@@ -45,17 +45,17 @@ export async function applyService(kind,enabled) {
   if(enabled && await readTextFile(file)==null) throw Error("未安装对应的 Herdr 服务");
   const jobs=JSON.parse(await core(["ls","--json","--label",spec.label])).terminals;
   const running=localJob(spec.name,jobs);
-  if(kind==="task") await taskPreference(enabled);
-  else setShared(relayKey,enabled);
   if(!enabled) {
     for(const name of [spec.name,...spec.children]) {
-      const job=localJob(name,jobs);
-      if(job) await core(["kill",job.address]);
+      const matches=jobs.filter(job=>job.name===name && job.state==="live" && !job.reason && !job.address.includes("/"));
+      for(const job of matches) await core(["kill",job.address]);
     }
   } else if(!running) {
     await core(["run","--json","--bg","--no-parent","--no-notify",...(kind==="remote"?["--keep"]:[]),
       "--rm","--name",spec.name,"--label",spec.label,"--","/usr/bin/python3",file]);
   }
+  if(kind==="task") await taskPreference(enabled);
+  else setShared(relayKey,enabled);
 }
 
 async function lid(action) {
@@ -65,7 +65,7 @@ async function lid(action) {
 }
 
 export function lidActive(data) {
-  return !!(data?.running && data.message==="active" && data.machine.disabled===true);
+  return !!(data?.running && data.message==="active" && data.machine?.disabled===true);
 }
 
 export function checkLid(view,cx) {
@@ -86,7 +86,7 @@ export function initControls(view,options,cx) {
   if(checking()) return;
   if(view.panel==="awake") {
     checkLid(view,cx);
-    cx.timer.every(1500,cx=>checkLid(view,cx));
+    view.lidControlTimer=cx.timer.every(1500,cx=>checkLid(view,cx));
   }
   cx.spawn(async cx=>{
     try {
@@ -109,7 +109,7 @@ export function changeControl(view,kind,enabled,cx) {
   cx.notify();
   cx.spawn(async cx=>{
     try {
-      if(kind==="lid") view.lid=await lid(enabled?"start":"stop");
+      if(kind==="lid" || kind==="lid-restore") view.lid=await lid(kind==="lid-restore"?"restore":enabled?"start":"stop");
       else {
         await applyService(kind,enabled);
         if(kind==="task") view.taskEnabled=enabled;
@@ -130,7 +130,7 @@ export function watchLid(view,cx) {
   const marker=home()+"/Library/Caches/Herdr/StudioLid/state";
   let reading=false;
   const poll=cx=>{
-    if(reading || view.closed) return;
+    if(reading || view.closed || (typeof host==="function" && host()?.visible===false)) return;
     reading=true;
     cx.spawn(async cx=>{
       try {
@@ -142,5 +142,5 @@ export function watchLid(view,cx) {
     });
   };
   poll(cx);
-  cx.timer.every(3000,poll);
+  view.lidWatchTimer=cx.timer.every(3000,poll);
 }

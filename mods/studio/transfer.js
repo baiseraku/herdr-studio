@@ -86,7 +86,10 @@ function send(view,drop,cx) {
     const errors=[];
     let done=0;
     for(const [i,path] of paths.entries()) {
-      if(view.closed || s.retired) break;
+      if(view.closed || s.retired) {
+        if(done<paths.length) errors.push("工作区或镜像已变更，剩余文件未传输");
+        break;
+      }
       s.transfer=verb+" "+(i+1)+"/"+paths.length+" · "+base(path);
       cx.notify();
       try {
@@ -120,7 +123,7 @@ export function transferBar(view) {
     .child(h_flex().items_center().gap(4)
       .child(action("cancel-drop","","取消","取消传输",cancel))
       .child(div().flex_1())
-      .when(one && !s.on,x=>x.child(action("open-drop","","仅打开","只在本地预览",cx=>{
+      .when(one && !s.on && !paths[0].endsWith("/"),x=>x.child(action("open-drop","","仅打开","只在本地预览",cx=>{
         if(!valid(view,drop)) return;
         cancel();localFile(view,paths[0],cx);
       })))

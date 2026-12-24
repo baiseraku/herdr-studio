@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict"),fs=require("node:fs");
-const source=["branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
+const source=["frame","branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
   .replace(/^import .*$/gm,"").replaceAll("export ","")).join("\n");
 const items=new Map(),buttons=[],texts=[],popups=[],state=new Map();
 function element(){
@@ -43,8 +43,9 @@ assert.equal(api.gitScope().choice,undefined);
 space.machine=null;
 for(const barWidth of [780,1712]){
   texts.length=buttons.length=popups.length=0;
-  api.status({barWidth,quota:{cards:[{id:"codex",status:"fresh",expired:false}]},gitScope:api.gitScope(),
-    gitInfo:{choice:"studio",repo:{cwd:"/work/studio",branch:"main",label:"main"}}});
+  const sharedView={barWidth,quota:{cards:[{id:"codex",status:"fresh",expired:false}]},gitScope:api.gitScope(),
+    gitInfo:{choice:"studio",repo:{cwd:"/work/studio",branch:"main",label:"main"}}};
+  api.status(sharedView);
   assert.deepEqual(texts.slice(-3),["studio","｜","main"]);
   for(const id of ["aliyun-relay","task-awake","quota-strip","quota-refresh","quota-codex","git-branch"]){
     const style=items.get(id);
@@ -55,7 +56,9 @@ for(const barWidth of [780,1712]){
   for(const id of ["aliyun-relay","task-awake","git-branch"]){
     const item=items.get(id);
     item.down({bounds:{x:100,y:620,width:90}});
-    item.on_click();
+    // Re-render between mouse down and click; anchors stored on view must survive.
+    api.status(sharedView);
+    items.get(id).on_click();
   }
   assert.deepEqual(popups.map(spec=>spec.height),[170,258,380]);
   assert(popups.every(spec=>spec.frame==="none" && spec.at.y+spec.height===612));

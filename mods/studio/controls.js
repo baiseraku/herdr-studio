@@ -52,12 +52,14 @@ function awake(view,box,s) {
   const t=theme(),data=view.lid,m=data?.machine;
   const active=lidActive(data),pending=data?.running && !active;
   const managed=m?.disabled && !data.running;
+  const orphaned=managed && !!data?.owned;
   const task=s.task==="holding",retry=view.taskEnabled && s.task==="missing";
   const label=active?"合盖保护中":task && s.tunnel?"远程＋任务生效":task?"任务生效":s.tunnel?"远程生效":view.taskEnabled?"待机":"未开启";
   const battery=m?.ac===false && (m.percent??0)<=20;
-  const unavailable=m?.closed==null || m.disabled==null || managed || battery;
+  const unavailable=m?.closed==null || m.disabled==null || (managed && !orphaned) || battery;
   const detail=active?(m.closed?"开盖后自动关闭":"开盖或唤醒后自动关闭"):
-    pending?"等待系统授权…":data===undefined?"正在读取…":m?.closed==null?"未检测到笔记本上盖":
+    pending?"等待系统授权…":data===undefined?"正在读取…":orphaned?"上次合盖保护未正常恢复，点击授权恢复系统休眠":
+    m?.closed==null?"未检测到笔记本上盖":
     managed?"其他程序已禁止系统休眠":battery?"电量不足，请先连接电源":"合盖息屏，开盖或唤醒后自动关闭";
   const msg=data?.message;
   const warning=view.warning || (data===null?"无法读取合盖模式":msg && msg!=="pending" && msg!=="active"?msg:null);
@@ -66,7 +68,7 @@ function awake(view,box,s) {
   return box.child(heading(view,"防休眠",label,active||task||s.tunnel?t.done:t.muted))
     .child(toggle(view,"task","任务运行时",retry?"点击重新启动任务监视器":
       task?"任务进行中，结束后自动释放":"有任务时阻止闲置休眠",!!view.taskEnabled&&!retry,view.taskEnabled===undefined))
-    .child(toggle(view,"lid","合盖不休眠 · 仅本次",detail,active,!active&&(pending||unavailable)))
+    .child(toggle(view,orphaned?"lid-restore":"lid","合盖不休眠 · 仅本次",detail,active||orphaned,!active&&!orphaned&&(pending||unavailable)))
     .child(line())
     .child(info("当前设备",power+(m?.percent!=null?" "+m.percent+"%":"")+(m?" · "+screen:"")))
     .child(info("远程防休眠",s.tunnel?"生效中":"未生效"))

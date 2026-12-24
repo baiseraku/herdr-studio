@@ -3,9 +3,10 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import subprocess
 import sys
-import tempfile
+import time
 
 # Studio prepends private_names.py when running this file on another host.
 if 'private_path' not in globals():
@@ -16,22 +17,62 @@ class ReviewError(Exception):
     pass
 
 
-def read_git(folder, args, timeout=8, allow_one=False, limit=4_000_000):
+def read_git(folder, args, timeout=8, allow_one=False, limit=4_000_000, errors='strict'):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env.update(GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', LC_ALL='C')
     cmd = ['git', '--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
            '-c', 'core.quotePath=false', '-c', 'diff.autoRefreshIndex=false',
            '-c', 'diff.suppressBlankEmpty=false', '-c', 'log.showSignature=false', *args]
-    # Do not return clipped output as a valid patch or a clean worktree.
-    with tempfile.TemporaryFile() as output:
-        result = subprocess.run(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
-                                stdout=output, stderr=subprocess.PIPE, timeout=timeout)
-        if result.returncode and not (allow_one and result.returncode == 1):
-            raise ReviewError('Git 读取失败，文件或版本可能已变化')
-        if output.tell() > limit:
-            raise ReviewError('Git 输出过大，请在终端查看')
-        output.seek(0)
-        return output.read().decode('utf-8')
+    # Stream stdout and abort immediately on overflow rather than filling /tmp.
+    proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    sel = selectors.DefaultSelector()
+    deadline = time.monotonic() + timeout
+    out = bytearray()
+    err = bytearray()
+    try:
+        os.set_blocking(proc.stdout.fileno(), False)
+        os.set_blocking(proc.stderr.fileno(), False)
+        sel.register(proc.stdout, selectors.EVENT_READ, out)
+        sel.register(proc.stderr, selectors.EVENT_READ, err)
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            for key, _ in sel.select(remaining):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                buf = key.data
+                if buf is out:
+                    buf.extend(chunk)
+                    if len(buf) > limit:
+                        proc.kill()
+                        proc.wait()
+                        raise ReviewError('Git 输出过大，请在终端查看')
+                elif len(buf) < 65536:
+                    buf.extend(chunk[:65536 - len(buf)])
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            proc.kill()
+            proc.wait()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        returncode = proc.wait(timeout=remaining)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+    if returncode and not (allow_one and returncode == 1):
+        raise ReviewError('Git 读取失败，文件或版本可能已变化')
+    return bytes(out).decode('utf-8', errors)
 
 
 def comparison(folder, group, sha):
@@ -118,7 +159,9 @@ def patch(folder, query):
         args += ['--find-renames', '--', row['old'], path]
     else:
         args += ['--no-renames', '--', path]
-    raw = read_git(folder, args, allow_one=group == 'new', limit=900_000)
+    raw = read_git(folder, args, allow_one=group == 'new', limit=900_000, errors='replace')
+    if len(json.dumps(raw, ensure_ascii=True)) > 1_800_000:
+        raise ReviewError('Git 输出过大，请在终端查看')
     return dict(output=raw) if raw.strip('\0') else dict(notice='文件状态已变化，请返回后刷新')
 
 
@@ -127,7 +170,7 @@ def history(folder, head, offset):
         return dict(commits=[], more=False)
     args = ['log', '-z', '--no-decorate', '--no-color', '--format=%H%x00%an%x00%at%x00%s',
             '--skip='+str(offset), '-n31', head, '--']
-    fields = read_git(folder, args).split('\0')
+    fields = read_git(folder, args, errors='replace').split('\0')
     rows = [dict(sha=h, author=a, time=int(t), title=s or '无提交说明')
             for h,a,t,s in zip(*[iter(fields)]*4)]
     return dict(commits=rows[:30], more=len(rows)>30)
@@ -154,6 +197,8 @@ def review(folder, query, head):
             files = limit_rows(changed(folder, 'commit', query['sha']), '提交', warnings)
             return dict(files=files, warnings=warnings)
         offset = int(query.get('offset', 0))
+        if offset < 0:
+            raise ReviewError('偏移无效')
         data = history(folder, head, offset)
         if offset:
             return data

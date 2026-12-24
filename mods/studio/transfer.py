@@ -46,31 +46,38 @@ def ferret(op, source, target, context):
         if info["size"] > FERRET_LIMIT:
             raise TransferError("文件超过 Ferret 传输上限 100 MiB")
         data = m.remote_ops.fetch_blob(ws, rel, FERRET_LIMIT, expected=info, regular_only=True)
-        publish(target.parent, target.name, (data,))
+        publish(target.parent.resolve(strict=True), target.name, (data,))
         return
     if ws.sandbox not in ("workspace-write", "full-access"):
         raise TransferError("镜像不可写")
     m.check_sensitive(source.resolve(strict=True))
     data = upload_data(source, FERRET_LIMIT)
     m.binding.append_audit(ws.mirror_dir, "studio_upload", {"path": rel})
-    args = {"root": ws.remote_path, "relative": rel, "digest": digest(data)}
+    args = {"root": ws.remote_path, "relative": rel, "digest": digest(data), "limit": FERRET_LIMIT}
     confirmed(m.remote_ops.ssh_pool.run_remote_python(
         ws.probe_host, ENDPOINT.read_text(), "studio_upload", args,
         stdin_bytes=data, timeout=120, retryable=False))
 
 
 def native(op, source, target, machine):
+    if (not isinstance(machine, str) or not machine or machine.startswith("-")
+            or any(c.isspace() or ord(c) < 32 for c in machine)):
+        raise TransferError("目标机器名称无效")
     # hc file read is text-only. hc exec preserves binary stdin and stdout.
     hc = Path.home()/".local/bin/hc"
     argv = [str(hc) if hc.is_file() else shutil.which("hc") or "hc", "exec",
             "--on", machine, "--timeout", "120", "-i", "--", "python3", "-I", "-B",
             "-c", ENDPOINT.read_text()]
     if op == "download":
+        if private_path(source):
+            raise TransferError("不下载敏感文件")
         args = {"source": str(source), "limit": HC_LIMIT}
         data = b""
     else:
+        if private_path(target):
+            raise TransferError("不上传到敏感路径")
         data = upload_data(source, HC_LIMIT)
-        args = {"root": str(target.parent), "relative": target.name, "digest": digest(data)}
+        args = {"root": str(target.parent), "relative": target.name, "digest": digest(data), "limit": HC_LIMIT}
     result = subprocess.run([*argv, json.dumps(args)], input=data, capture_output=True, timeout=145)
     if result.returncode:
         raise TransferError("Herdr 传输失败，请检查连接、远端 Python 3、权限和文件大小（小于 8 MiB）")
@@ -78,7 +85,7 @@ def native(op, source, target, machine):
         checksum, data = result.stdout[:32], result.stdout[32:]
         if checksum != hashlib.sha256(data).digest():
             raise TransferError("下载数据不完整")
-        publish(target.parent, target.name, (data,))
+        publish(target.parent.resolve(strict=True), target.name, (data,))
     else:
         confirmed(result.stdout)
 
@@ -97,7 +104,7 @@ def transfer(op, src, dst, context):
     if op == "copy":
         if context:
             raise TransferError("请重新选择本地目录")
-        publish(target.parent, target.name, chunks(source))
+        publish(target.parent.resolve(strict=True), target.name, chunks(source))
     elif context.get("on"):
         native(op, source, target, context["on"])
     elif context.get("id") and context.get("binding"):
@@ -122,6 +129,11 @@ if __name__ == "__main__":
         response = {"error": "传输超时，请刷新目录核对结果"}
     except OSError:
         response = {"error": "无法传输，请检查路径、空间和文件系统权限"}
-    except Exception:
-        response = {"error": "传输未确认，请检查文件是否变化、路径限制和远端连接"}
+    except ValueError as exc:
+        response = {"error": str(exc) or "传输路径或内容受限"}
+    except Exception as exc:
+        if type(exc).__name__ == "PreviewError":
+            response = {"error": str(exc)}
+        else:
+            response = {"error": "传输未确认，请检查文件是否变化、路径限制和远端连接"}
     print(json.dumps(response, ensure_ascii=False))

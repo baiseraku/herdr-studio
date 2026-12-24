@@ -11,8 +11,9 @@ enum Theme {
 
 func flatten(_ image: CGImage, _ marks: [PreviewAnnotation]) -> CGImage? {
     let w = image.width, h = image.height
+    let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                              bytesPerRow: 0, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     let rect = CGRect(x: 0, y: 0, width: w, height: h)
     ctx.draw(image, in: rect)
@@ -54,7 +55,7 @@ final class MarkWindow: NSWindow {
         bar.orientation = .horizontal
         let tools = PreviewAnnotationTool.allCases
         let picker = NSSegmentedControl(images: tools.map {
-            NSImage(systemSymbolName: $0.presentation.symbol, accessibilityDescription: $0.presentation.label)!
+            NSImage(systemSymbolName: $0.presentation.symbol, accessibilityDescription: $0.presentation.label) ?? NSImage()
         }, trackingMode: .selectOne, target: self, action: #selector(tool(_:)))
         picker.selectedSegment = 0
         for (i,item) in tools.enumerated() { picker.setToolTip(item.presentation.label, forSegment: i) }
@@ -71,7 +72,7 @@ final class MarkWindow: NSWindow {
         for (i,item) in colors.enumerated() { palette.setToolTip(item.label, forSegment: i) }
         bar.addArrangedSubview(palette)
         for (i,pair) in [("arrow.uturn.backward","撤销"),("arrow.uturn.forward","重做"),("eraser","清空")].enumerated() {
-            let b = NSButton(image: NSImage(systemSymbolName: pair.0,accessibilityDescription: pair.1)!,
+            let b = NSButton(image: NSImage(systemSymbolName: pair.0,accessibilityDescription: pair.1) ?? NSImage(),
                              target: self, action: #selector(history(_:)))
             b.tag = i
             b.toolTip = pair.1
@@ -141,14 +142,41 @@ final class MarkWindow: NSWindow {
         print("send")
         exit(0)
     }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if firstResponder is NSTextView,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           ["z", "c", "v", "x", "a"].contains(key) {
+            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
+            return false
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func close() { exit(0) }
 }
 
+private func installEditMenu() -> NSMenu {
+    let mainMenu = NSMenu()
+    let editItem = NSMenuItem()
+    let editMenu = NSMenu(title: "编辑")
+    editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = editMenu
+    mainMenu.addItem(editItem)
+    return mainMenu
+}
 
 @main enum Annotate {
     static func main() {
         let args = CommandLine.arguments
-        guard args.count >= 3,
+        guard (args.count == 3 || args.count == 9),
               let data = try? Data(contentsOf: URL(fileURLWithPath: args[1])),
               var image = NSBitmapImageRep(data: data)?.cgImage else { exit(1) }
         let input = URL(fileURLWithPath: args[1])
@@ -160,7 +188,8 @@ final class MarkWindow: NSWindow {
         }
         if args.count == 9 {
             let values = args.dropFirst(3).compactMap { Double($0).map { CGFloat($0) } }
-            guard values.count == 6, values[4] > 0, values[5] > 0 else { exit(1) }
+            guard values.count == 6, values.allSatisfy(\.isFinite),
+                  values[2] > 0, values[3] > 0, values[4] > 0, values[5] > 0 else { exit(1) }
             let sx = CGFloat(image.width)/values[4], sy = CGFloat(image.height)/values[5]
             let rect = CGRect(x: values[0]*sx,y: values[1]*sy,width: values[2]*sx,height: values[3]*sy)
             guard let crop = image.cropping(to: rect) else { exit(1) }
@@ -168,10 +197,17 @@ final class MarkWindow: NSWindow {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        app.mainMenu = installEditMenu()
+        let watcher = Timer(timeInterval: 2.0, repeats: true) { _ in
+            if getppid() == 1 || NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").isEmpty {
+                exit(0)
+            }
+        }
+        RunLoop.main.add(watcher, forMode: .common)
         let window = MarkWindow(image,title: args[2])
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.layerView)
-        app.activate(ignoringOtherApps: true)
+        app.activate()
         app.run()
     }
 }

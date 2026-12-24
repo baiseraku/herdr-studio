@@ -2,18 +2,21 @@ const fs=require("node:fs"),assert=require("node:assert/strict");
 let disk="A\r\nB\r\n", pending=[],pasted=[],notices=[],newTyping=false,agent=true;
 const editor=(s,t)=>({
  text:t.replaceAll("\r\n","\n"),value(){return this.text},focus(){},on(k,f){this.change=f},
- set_value(v){this.text=v;this.change(null,cx)},selected_range(){return {start:0,end:this.text.length}},
- set_selected_range(){},release(){}
+ set_value(v){this.text=v.replaceAll("\r\n","\n");this.change(null,cx)},
+ selected_range(){return this.range||{start:0,end:this.text.length}},
+ set_selected_range(r){this.range=r},release(){}
 });
 const src=fs.readFileSync("mods/studio/edit.js","utf8").replace(/^import .*$/gm,"").replaceAll("export ","");
 const view={s:{path:"a.md",data:{text:disk}},pair:{terminal:"t1"},load(){}};
 const cx={notify(){},spawn(f){pending.push(f(cx))},async sleep(){},write_to_clipboard(t){pasted.push(t)}};
 async function flush(){while(pending.length) await Promise.all(pending.splice(0))}
-const {beginEdit,checkDisk,save,finish,sendSelection,editable}=new Function("createEditor","readTextFile","writeTextFile","notify","run","focused","panes",src+";return {beginEdit,checkDisk,save,finish,sendSelection,editable}")(
+const texts=[];
+const el=new Proxy({},{get:(_,m)=>(...a)=>{if(m==='child' && typeof a[0]==='string')texts.push(a[0]);return el;}});
+const {beginEdit,checkDisk,save,finish,sendSelection,editable,compare}=new Function("createEditor","readTextFile","writeTextFile","notify","run","focused","panes","theme","settings","div","v_flex",src+";return {beginEdit,checkDisk,save,finish,sendSelection,editable,compare}")(
  editor,async()=>disk,async(path,text,expected)=>{
  if(expected!==disk)throw Error("stale");
  disk=text;if(newTyping)view.s.draft.code.set_value("changed during save");
- },n=>notices.push(n),cmd=>pasted.push(cmd),()=>({terminal:"t1",pane:"p1"}),()=>[{pane:"p1",program:{agent}}]);
+ },n=>notices.push(n),cmd=>pasted.push(cmd),()=>({terminal:"t1",pane:"p1"}),()=>[{pane:"p1",program:{agent}}],()=>({}),()=>({font_family:"mono"}),()=>el,()=>el);
 (async()=>{
 const s=view.s;
 for(const flag of ["remote","on","diff","browse"])assert(!editable({...s,[flag]:true}));
@@ -25,15 +28,33 @@ beginEdit(view,cx);await flush();
 const d=s.draft;
 d.code.set_value("C\nD\n");save(s,cx);await flush();
 assert.equal(disk,"C\r\nD\r\n");assert(!d.dirty);
+// CRLF auto-reload clamps selection to normalized baseline length, not raw CRLF length.
+d.code.range={start:5,end:6};
+disk="1\r\n2\r\n";checkDisk(s,cx);await flush();
+assert.equal(d.code.range.end,d.baseline.length);
+d.code.range=null;
+// Mixed-line reload becomes a conflict instead of silently corrupting baseline.
 disk="mixed\r\ntest\n";checkDisk(s,cx);await flush();
+assert.equal(d.conflict.text,"mixed\r\ntest\n");
 d.code.set_value("replaced");save(s,cx);await flush();
-assert.equal(disk,"mixed\r\ntest\n");assert.match(notices.pop().title,/混用/);
+assert.equal(disk,"mixed\r\ntest\n");
+d.conflict={text:"1\r\n2\r\n3\r\n"};
+d.code.set_value("1\nX\n3\n");
+texts.length=0;compare(d);
+assert.ok(texts.some(t=>t.includes("从第 2 行起")));
+assert.ok(texts.includes("2") && texts.includes("X"));
+// Force overwrite succeeds once disk is clean LF even if original was mixed.
+d.original="mixed\r\ntest\n";d.conflict={text:"clean\n"};
+d.code.set_value("fixed\n");disk="clean\n";save(s,cx,true);await flush();
+assert.equal(disk,"fixed\n");
+d.original="clean\n";
 d.code.set_value(d.baseline);
 disk="new";checkDisk(s,cx);await flush();assert.equal(d.code.value(),"new");
 d.code.set_value("mine");disk="other";save(s,cx);await flush();
 assert.equal(disk,"other");assert.equal(d.conflict.text,"other");assert.equal(d.code.value(),"mine");
 disk="changed again";save(s,cx,true);await flush();assert.equal(disk,"changed again");
 newTyping=true;save(s,cx,true);await flush();assert.equal(disk,"mine");assert(d.dirty);
+d.code.range=null;
 d.code.set_value("行一\n行二\n");sendSelection(view,d.code,cx);
 assert.deepEqual(pasted,["a.md:1-2（未保存）\n行一\n行二","terminal.paste"]);
 agent=false;sendSelection(view,d.code,cx);assert.equal(pasted.length,2);

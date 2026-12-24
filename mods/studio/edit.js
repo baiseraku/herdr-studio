@@ -76,10 +76,16 @@ export function checkDisk(s,cx,force=true) {
       d.confirm=null;
       d.compare=false;
     } else if(!d.dirty && !d.conflict) {
-      const range=d.code.selected_range();
-      d.code.set_value(text);
-      setBase(d,text);
-      d.code.set_selected_range({start:Math.min(range.start,text.length),end:Math.min(range.end,text.length)});
+      if(mixedLines(text)) {
+        d.conflict={text};
+        d.confirm=null;
+      } else {
+        const range=d.code.selected_range();
+        d.code.set_value(text);
+        setBase(d,text);
+        const limit=d.baseline.length;
+        d.code.set_selected_range({start:Math.min(range.start,limit),end:Math.min(range.end,limit)});
+      }
     } else if(d.conflict?.text!==text) {
       d.conflict={text};
       d.confirm=null;
@@ -93,7 +99,7 @@ function save(s,cx,replace=false) {
   if(!d || d.saving || (!replace && d.conflict)) return;
   const expected=replace?d.conflict?.text:d.original;
   if(expected==null) return;
-  if(mixedLines(expected) || mixedLines(d.original))
+  if(mixedLines(expected) || (!replace && mixedLines(d.original)))
     return warn("文件混用 CRLF 和 LF，未保存");
   const snapshot=d.code.value();
   if(!replace && snapshot===d.baseline) return;
@@ -159,7 +165,8 @@ export function sendSelection(view,code,cx) {
 
 function compare(d) {
   const t=theme();
-  const old=d.conflict.text.split("\n"), mine=d.code.value().split("\n");
+  const old=d.conflict.text.replace(/\r\n/g,"\n").split("\n");
+  const mine=d.code.value().replace(/\r\n/g,"\n").split("\n");
   let start=0,end=0;
   while(start<old.length && old[start]===mine[start]) start++;
   while(end<Math.min(old.length,mine.length)-start && old[old.length-1-end]===mine[mine.length-1-end]) end++;

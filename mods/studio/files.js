@@ -82,7 +82,7 @@ export function toolbar(view) {
     "标注后粘贴到当前终端输入框",cx=>annotate(view,cx),!!view.marking));
   if(!s.diff && (rich.test(s.path) || (/\.(csv|tsv)$/i.test(s.path) && !s.on)))
     controls.push(action("raw",s.raw?"eye":"code",wide?(s.raw?"预览":"源码"):"",s.raw?"查看渲染效果":"查看源码",cx=>{
-      s.raw=!s.raw;s.data=null;view.load(cx);
+      s.raw=!s.raw;s.editor?.release();s.editor=null;s.data=null;view.load(cx);
     },s.raw));
   if(!s.diff && !s.on && (!s.remote || s.snapshot) && html(s.path) && !s.raw) controls.push(action("interactive",s.interactive?"circle-pause":"play",
     wide?(s.interactive?"静态":"运行"):"",s.interactive?"切换到静态正文":"使用 WebKit 运行此页面的脚本",cx=>{

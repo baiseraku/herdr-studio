@@ -1,8 +1,9 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { checking, layout, layoutOptions, nextCommand, run, settings, shared, setShared, theme } from "herdr";
+import { checking, layout, layoutOptions, nextCommand, run, settings, shared, setShared, theme, window as host } from "herdr";
 import { icon } from "./ui.js";
-import { selectCard } from "./focus.js";
+import { selectCard, syncTexture } from "./focus.js";
+import { addWorkspace } from "./workspaces.js";
 
 // Measure the space left for the two cards, excluding the workspace sidebar.
 // Use different entry/exit widths so small resize events don't flip the layout.
@@ -10,7 +11,9 @@ const key="studio.compact", railWidth=44;
 export let moving=false;
 let owner;
 export function stopMotion(view) {
+  const was=view.move;
   view.move=null;
+  if(was && !was.active && view.closed && shared(key)) setShared(key,null);
   if(owner===view) {
     moving=false;
     owner=null;
@@ -52,9 +55,9 @@ function wideWidth({free,main},saved) {
 
 // Swap the native terminal for a separate view below its minimum width.
 // Never resize a running terminal to the width of the strip.
-function place(frame,px) {
+function place(frame,px,forceCollapse=false) {
   const {main,strip,free,panel}=frame;
-  const collapsed=!!strip && px>railWidth && free-px<main.min;
+  const collapsed=!!strip && (forceCollapse || (px>railWidth && free-px<main.min));
   if(collapsed && !main.hidden) show("main",false);
   if(strip && !!strip.hidden===collapsed) show(strip.id,collapsed);
   if(!collapsed && main.hidden) show("main",true);
@@ -68,7 +71,7 @@ function target(frame,mode) {
 
 function settle(view,frame,mode,cx) {
   if(mode.active) {
-    place(frame,target(frame,mode));
+    place(frame,target(frame,mode),mode.active==="preview");
     selectCard(view,mode.active,cx);
   } else {
     if(frame.strip && !frame.strip.hidden) show(frame.strip.id,false);
@@ -102,7 +105,7 @@ function animate(view,frame,mode,cx) {
         }
         const fraction=(1-Math.cos(progress*Math.PI))/2;
         const px=Math.round(start+(end-start)*fraction);
-        place(current,Math.max(24,Math.min(current.free-railWidth,px)));
+        place(current,Math.max(24,Math.min(current.free-railWidth,px)),mode.active==="preview");
         await cx.sleep(16);
       }
     } finally {
@@ -136,6 +139,7 @@ export function startMotion(view,cx) {
   cx.spawn(async cx=>{
     while(!view.closed) {
       const command=await nextCommand();
+      if(command==="add-workspace") cx.spawn(()=>addWorkspace(view));
       if(command==="preview") adapt(view,cx,"toggle");
       if(command==="open-preview") adapt(view,cx,"preview");
       if(command==="open-terminal") adapt(view,cx,"terminal");
@@ -163,8 +167,10 @@ function shadowTail(frame) {
 // The footer stays mounted while the terminal and preview exchange places.
 export function transition(view,cx) {
   if(checking()) return div();
+  syncTexture(view,cx);
   const frame=measure();
   if(!frame) return div();
+  if(typeof host==="function" && (host()?.visible===false || host()?.active===false)) return shadowTail(frame);
   // Ignore our own intermediate widths. A change of available space must
   // still be handled even if the next animation frame is already queued.
   const {free,panel,main,strip}=frame;
