@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ferret_bridge
 from transfer_io import chunks, digest, publish, TransferError
 from private_names import private_path
 
@@ -30,33 +31,57 @@ def confirmed(response):
 
 
 def ferret(op, source, target, context):
-    import mirror as m
-    ws = m.registered(context["localRoot"])
-    if (not ws or ws.id != context["id"]
-            or context.get("binding") != m.remote_save.identity(ws)):
-        raise TransferError("镜像绑定已变化，请重新打开工作区")
-    path = str(source if op == "download" else target)
-    rel = m.relative(ws, path)
-    mode = "read" if op == "download" else "write"
-    m.binding.check_sandbox(ws.sandbox, mode, path, ws.remote_path)
+    if not ferret_bridge.available():
+        raise TransferError("未安装支持远程镜像传输的 Ferret")
+    local_root = context["localRoot"]
+    identifier = context["id"]
+    binding_key = context.get("binding")
     if op == "download":
-        info = m.remote_ops.stat_many(ws, [rel], regular_only=True)[rel]
-        if not info or info["type"] != "file":
-            raise TransferError("远端文件不存在或不是普通文件")
-        if info["size"] > FERRET_LIMIT:
-            raise TransferError("文件超过 Ferret 传输上限 100 MiB")
-        data = m.remote_ops.fetch_blob(ws, rel, FERRET_LIMIT, expected=info, regular_only=True)
+        if private_path(source):
+            raise TransferError("不下载敏感文件")
+        try:
+            _, data = ferret_bridge.call_fetch(
+                {
+                    "cwd": local_root, "id": identifier, "binding": binding_key,
+                    "path": str(source), "limit": FERRET_LIMIT,
+                },
+                timeout=145,
+            )
+        except ferret_bridge.BridgeError as exc:
+            raise TransferError(str(exc)) from exc
         publish(target.parent.resolve(strict=True), target.name, (data,))
         return
-    if ws.sandbox not in ("workspace-write", "full-access"):
+    if private_path(target):
+        raise TransferError("不上传到敏感路径")
+    try:
+        info = ferret_bridge.call_json("detect", {"cwd": local_root}, timeout=8).get("mirror")
+    except ferret_bridge.BridgeError as exc:
+        raise TransferError(str(exc)) from exc
+    if not info or info.get("id") != identifier or info.get("binding") != binding_key:
+        raise TransferError("镜像绑定已变化，请重新打开工作区")
+    if not info.get("writable"):
         raise TransferError("镜像不可写")
-    m.check_sensitive(source.resolve(strict=True))
+    root = PurePosixPath(info["root"])
+    dst = PurePosixPath(str(target))
+    if not dst.is_absolute() or ".." in dst.parts or root not in dst.parents:
+        raise TransferError("超出镜像范围")
+    rel = str(dst.relative_to(root))
     data = upload_data(source, FERRET_LIMIT)
-    m.binding.append_audit(ws.mirror_dir, "studio_upload", {"path": rel})
-    args = {"root": ws.remote_path, "relative": rel, "digest": digest(data), "limit": FERRET_LIMIT}
-    confirmed(m.remote_ops.ssh_pool.run_remote_python(
-        ws.probe_host, ENDPOINT.read_text(), "studio_upload", args,
-        stdin_bytes=data, timeout=120, retryable=False))
+    args = {"root": info["root"], "relative": rel, "digest": digest(data), "limit": FERRET_LIMIT}
+    try:
+        reply = ferret_bridge.call_json(
+            "upload",
+            {
+                "cwd": local_root, "id": identifier, "binding": binding_key,
+                "path": str(target), "sourcePath": str(source.resolve(strict=True)),
+                "program": ENDPOINT.read_text(encoding="utf-8"), "args": args,
+                "limit": FERRET_LIMIT,
+            },
+            binary=data, timeout=145,
+        )
+    except ferret_bridge.BridgeError as exc:
+        raise TransferError(str(exc)) from exc
+    confirmed(reply["output"])
 
 
 def native(op, source, target, machine):
@@ -64,10 +89,10 @@ def native(op, source, target, machine):
             or any(c.isspace() or ord(c) < 32 for c in machine)):
         raise TransferError("目标机器名称无效")
     # hc file read is text-only. hc exec preserves binary stdin and stdout.
-    hc = Path.home()/".local/bin/hc"
+    hc = Path.home() / ".local/bin/hc"
     argv = [str(hc) if hc.is_file() else shutil.which("hc") or "hc", "exec",
             "--on", machine, "--timeout", "120", "-i", "--", "python3", "-I", "-B",
-            "-c", ENDPOINT.read_text()]
+            "-c", ENDPOINT.read_text(encoding="utf-8")]
     if op == "download":
         if private_path(source):
             raise TransferError("不下载敏感文件")
@@ -132,7 +157,7 @@ if __name__ == "__main__":
     except ValueError as exc:
         response = {"error": str(exc) or "传输路径或内容受限"}
     except Exception as exc:
-        if type(exc).__name__ == "PreviewError":
+        if type(exc).__name__ in ("PreviewError", "BridgeError"):
             response = {"error": str(exc)}
         else:
             response = {"error": "传输未确认，请检查文件是否变化、路径限制和远端连接"}

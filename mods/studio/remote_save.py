@@ -1,10 +1,12 @@
-"""Compare the full UTF-8 baseline before Ferret's fingerprint-guarded write."""
+"""Compare the full UTF-8 baseline before saving via Ferret's mirror bridge."""
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 import tempfile
+
+import ferret_bridge
 
 LIMIT = 1048576
 
@@ -51,20 +53,32 @@ def consume(cache, directory):
             pass
 
 
-def save(ws, rel, key, original, modified, binding, ops):
-    if key != identity(ws):
+def save_via_bridge(cwd, identifier, key, path, original, modified):
+    if not key:
+        return {"error": "镜像不可写"}
+    info = ferret_bridge.call_json("detect", {"cwd": str(cwd)}, timeout=8).get("mirror")
+    if not info or info.get("id") != identifier or info.get("binding") != key:
         return {"error": "镜像绑定已变化，请重新打开工作区"}
-    binding.check_sandbox(ws.sandbox, "write", rel, ws.remote_path)
-    info = ops.stat_many(ws, [rel], regular_only=True)[rel]
-    if not info or info["type"] != "file" or info["size"] != len(original):
-        return {"error": "远端文件已变化，未覆盖"}
-    actual = ops.fetch_blob(ws, rel, LIMIT, expected=info, regular_only=True)
-    if actual != original:
-        return {"error": "远端文件已变化，未覆盖"}
-    binding.append_audit(ws.mirror_dir, "studio_save", {"path": rel})
-    helper = Path(__file__).with_name("commit_text.py").read_text()
-    args = {"root": ws.remote_path, "relative": rel,
-            "sha256": hashlib.sha256(original).hexdigest()}
-    result = ops.ssh_pool.run_remote_python(ws.probe_host, helper, "studio_save", args,
-                                             stdin_bytes=modified, timeout=120, retryable=False)
-    return json.loads(result)
+    if not info.get("writable"):
+        return {"error": "镜像不可写"}
+    root = PurePosixPath(info["root"])
+    target = PurePosixPath(path)
+    if not target.is_absolute() or ".." in target.parts or root not in target.parents:
+        return {"error": "超出镜像范围"}
+    rel = str(target.relative_to(root))
+    sha = hashlib.sha256(original).hexdigest()
+    helper = Path(__file__).with_name("commit_text.py").read_text(encoding="utf-8")
+    args = {"root": info["root"], "relative": rel, "sha256": sha}
+    try:
+        reply = ferret_bridge.call_json(
+            "save",
+            {
+                "cwd": str(cwd), "id": identifier, "binding": key, "path": path,
+                "program": helper, "originalSize": len(original), "originalSha256": sha,
+                "args": args, "limit": LIMIT,
+            },
+            binary=modified, timeout=145,
+        )
+    except ferret_bridge.BridgeError as exc:
+        return {"error": str(exc)}
+    return json.loads(reply["output"])

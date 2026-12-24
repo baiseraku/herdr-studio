@@ -16,7 +16,7 @@ export function sources(view) {
   const pair=view.pair,t=theme();
   const items=[
     ["mine","local","本地",pair.mine.on?"原生远程会话仅提供远程文件":"浏览本机文件和镜像缓存",!pair.mine.on],
-    ["remote","remote","远程",pair.remote?"浏览远程目录":pair.mine.discovering?"正在识别镜像":pair.mine.detectError||"点击重新识别 Ferret 镜像",!!pair.remote || !!pair.mine.detectError],
+    ["remote","remote","远程",pair.remote?"浏览远程目录":pair.mine.discovering?"正在识别镜像":pair.mine.detectError||"未绑定远程目录",!!pair.remote || !!pair.mine.detectError],
     ["changes","changes","变更","工作区变更与版本历史",true]
   ];
   const active=items.findIndex(item=>item[0]===pair.active);

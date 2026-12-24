@@ -43,16 +43,16 @@ assert.equal(api.gitScope().choice,undefined);
 space.machine=null;
 for(const barWidth of [780,1712]){
   texts.length=buttons.length=popups.length=0;
-  const sharedView={barWidth,quota:{cards:[{id:"codex",status:"fresh",expired:false}]},gitScope:api.gitScope(),
+  const sharedView={barWidth,gitScope:api.gitScope(),
     gitInfo:{choice:"studio",repo:{cwd:"/work/studio",branch:"main",label:"main"}}};
   api.status(sharedView);
   assert.deepEqual(texts.slice(-3),["studio","｜","main"]);
-  for(const id of ["aliyun-relay","task-awake","quota-strip","quota-refresh","quota-codex","git-branch"]){
+  for(const id of ["aliyun-relay","task-awake","git-branch"]){
     const style=items.get(id);
     assert.equal(style.h,26,id);
     assert.ok("items_center" in style);
   }
-  assert.deepEqual(buttons.slice(0,4).map(pair=>pair[1]),[14,14,14,14]);
+  assert.deepEqual(buttons.slice(0,3).map(pair=>pair[1]),[14,14,14]);
   for(const id of ["aliyun-relay","task-awake","git-branch"]){
     const item=items.get(id);
     item.down({bounds:{x:100,y:620,width:90}});

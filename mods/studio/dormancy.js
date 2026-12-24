@@ -1,18 +1,18 @@
-import { agents, checking, exec, notify, panes, run, setShared, shared, spaces, terminals } from "herdr";
+import { agents, appHome, checking, exec, notify, panes, run, setShared, shared, spaces, terminals } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { action, icon } from "./ui.js";
 import { states } from "./sessions.js";
 
-const bridge="/Applications/Ferret.app/Contents/Resources/codex_switch/dormancy.py";
+const bridge=()=>appHome()+"/mods/studio/runtime/dormancy.py";
 const indexKey="studio.agentSleep", prefKey="studio.autoSleep", draftKey="studio.protectedEdits";
 const delay=15*60*1000;
 const keyOf=(address,created)=>address+"@"+created;
 const autoEnabled=()=>shared(prefKey)!==false;
 
 async function call(...args) {
-  const r=await exec("/usr/bin/python3",["-I","-B",bridge,...args],{timeout:16000});
-  if(r.code!==0) throw Error("请安装支持对话休眠的 Ferret");
+  const r=await exec("/usr/bin/python3",["-I","-B",bridge(),...args],{timeout:16000});
+  if(r.code!==0) throw Error("无法调用 Studio 休眠助手，请重新安装 Studio");
   const data=JSON.parse(r.stdout);
   if(!data.ok) throw Error(data.error);
   return data;
@@ -138,7 +138,7 @@ export function watchSleep(view,cx) {
       try {
         const data=await call("scan");
         if(!view.closed && !busy()) update(data.items);
-      } catch { /* Keep wake controls available during a Ferret update. */ }
+      } catch { /* Keep wake controls available while runtime reloads. */ }
       finally { view.sleepChecking=false;if(!view.closed) cx.notify(); }
     });
     return;

@@ -264,7 +264,6 @@ export default class Studio extends View {
     if(this.move) stopMotion(this);
     this.sleepTimer?.cancel();
     this.gitTimer?.cancel();
-    this.quotaTimer?.cancel();
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
     this.todoPanel?.release();

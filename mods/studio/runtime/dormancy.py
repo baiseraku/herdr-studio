@@ -1,0 +1,211 @@
+"""Studio sleep/wake controller for managed local Codex, agy and mcode sessions."""
+import json
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "runtime"
+
+from . import history, store
+
+
+class Refused(Exception):
+    pass
+
+
+def require(condition, message="对话状态已改变，请重试"):
+    if not condition:
+        raise Refused(message)
+
+
+def listing():
+    return store.hc_list(timeout=2)
+
+
+def records():
+    return [row for row in store.load_instances().values() if row.get("controllable")]
+
+
+def match(term, rows):
+    address = term["address"]
+    if (not re.fullmatch(r"t[0-9a-z]+", address) or term.get("parent")
+            or term.get("state") != "live" or not term.get("created_ms")):
+        return None
+    pid = (term.get("foreground") or {}).get("pid")
+    codex_home = str(store.codex_home_path().resolve())
+    matches = [
+        r for r in rows
+        if r.get("herdrAddress") == address
+        and (r.get("agent") in ("agy", "mcode") or r.get("sessionId"))
+        and pid and pid in (r.get("launcherPid"), r.get("childPid"))
+        and (r.get("agent") != "codex" or r.get("codexHome") == codex_home)
+    ]
+    if len(matches) != 1:
+        return None
+    row = matches[0]
+    if store.sleeping(row):
+        if row["studioSleep"]["created"] == term["created_ms"]:
+            return row
+    elif row.get("state") == "running" and row.get("childPid"):
+        return row
+    return None
+
+
+def scan():
+    rows = records()
+    result = {}
+    for term in listing():
+        row = match(term, rows)
+        if row:
+            result[term["address"]] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
+    return result
+
+
+def verify_foreground(address, created, row, auto):
+    terms = listing()
+    require(not any(t.get("parent") == address and t["state"] == "live" for t in terms),
+            "有在线子对话，暂不休眠")
+    term = next((t for t in terms if t["address"] == address), None)
+    require(term and term.get("created_ms") == created and match(term, [row]))
+    status = term.get("status") or {}
+    apps = {"agy": ("agy", "antigravity"), "mcode": ("mcode",), "codex": ("codex",)}
+    agent = row.get("agent", "codex")
+    require(term.get("reported") and status.get("app") in apps[agent]
+            and status.get("state") in ("idle", "done"), "请等助手空闲后再休眠")
+    require(not any(k.startswith("herdr.pin") for k in term.get("labels", {})), "对话已固定")
+    if auto:
+        since = term.get("status_ms")
+        require(since and time.time() * 1000 - since >= 900000, "空闲未满 15 分钟")
+    return term
+
+
+def background(address):
+    app = Path.home() / ".local/bin/herdr-app"
+    output = subprocess.check_output([str(app), "ls"], timeout=3, stderr=subprocess.DEVNULL)
+    spaces = json.loads(output)["spaces"]
+    targets = [(s, t, p) for s in spaces for t in s["tabs"] for p in t["terminals"]
+               if p.get("terminal") == address]
+    require(len(targets) == 1)
+    space, tab, pane = targets[0]
+    require(not space.get("machine") and not (space["active"] and tab["active"]),
+            "请先切换到其他对话")
+    require(not pane.get("sub_agents") and pane.get("status") in ("idle", "done"),
+            "仍有子任务或正在等待确认")
+
+
+def empty_prompt(address, row):
+    screen = store.rpc("terminal.read", dict(terminal=address, lines=0, caller=f"ppid:{__import__('os').getppid()}"), timeout=2)
+    require(screen.get("how") == "screen" and screen.get("complete"), "无法确认输入栏")
+    text = screen["text"]
+    agent = row.get("agent", "codex")
+    title = history.mcode_title(row) if agent == "mcode" else None
+    require(history.empty_prompt(agent, text, title), "未确认原会话或输入栏有草稿")
+
+
+def connected(address, created):
+    # Absent database means Ferret peer links are not installed/enabled.
+    # Errors reading an existing database propagate so dormancy fails closed.
+    path = Path.home() / "Library/Application Support/Ferret/peer-links.sqlite3"
+    if not path.exists() and not path.is_symlink():
+        return False
+    key = f"{address}@{created}"
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.3)
+    try:
+        return bool(db.execute("SELECT 1 FROM links WHERE a=? OR b=?", (key, key)).fetchone())
+    finally:
+        db.close()
+
+
+def tools_only(child):
+    data = subprocess.check_output(["/bin/ps", "-axww", "-o", "pid=,ppid=,command="],
+                                   timeout=2, text=True, errors="replace")
+    tasks = {}
+    for line in data.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3:
+            tasks[int(fields[0])] = (int(fields[1]), fields[2])
+    require(child in tasks)
+    direct = {pid for pid, (parent, _) in tasks.items() if parent == child}
+    for parent, command in tasks.values():
+        if parent in direct:
+            raise Refused("检测到后台子进程")
+        if parent == child:
+            require(re.search(
+                r"/(?:node_repl|SkyComputerUseClient|codex-code-mode-host)(?: |$)"
+                r"|/(?:Chumi/server/mcp/main.ts|obsidian-cli-mcp/dist/index.js|"
+                r"mcp/zotero-server.mjs|typesafe-mcp/launch.py|"
+                r"(?:manage|remote|preview)_mcp/server.py)(?: |$)",
+                command,
+            ), "检测到后台命令或未知工具")
+
+
+def check(row, created, auto):
+    address = row["herdrAddress"]
+    term = verify_foreground(address, created, row, auto)
+    require(not connected(address, created), "正在使用 Ferret 自由通信")
+    background(address)
+    tools_only(row["childPid"])
+    empty_prompt(address, row)
+    latest = verify_foreground(address, created, row, auto)
+    require(all(term.get(k) == latest.get(k) for k in ("turn", "status_ms")))
+
+
+def operate(action, address, created):
+    require(action in ("sleep", "auto", "wake", "check"))
+    rows = records()
+    term = next((t for t in listing() if t["address"] == address), None)
+    require(term and term["created_ms"] == created)
+    row = match(term, rows)
+    require(row, "未找到对应的受管会话")
+    instance = row["instanceId"]
+    status = store.control_socket(instance, "status", 1.0)
+    require(status.get("ok") and status.get("sessionId") == row.get("sessionId")
+            and status.get("launcherPid") == row["launcherPid"]
+            and (status.get("childPid") or 0) == row["childPid"])
+    if row.get("agent") == "agy" and row.get("childPid"):
+        row["sessionId"] = history.agy_id(row["childPid"])
+    require(history.saved(row), "未确认已保存的原会话，暂不操作")
+    sid = row["sessionId"]
+    if action == "wake":
+        require(store.sleeping(row) and status["status"] == "stopped")
+        result = store.control_socket(instance, "wake", 7.0, row)
+        latest = store.lookup_instance(instance)
+        require(result.get("ok") and result.get("sessionId") == sid
+                and latest.get("state") == "running" and latest.get("sessionId") == sid
+                and result.get("childPid") == latest.get("childPid") and latest.get("childPid"),
+                "未能恢复原会话，请重试")
+        return
+    require(not store.sleeping(row) and status["status"] == "running")
+    check(row, created, action == "auto")
+    if action == "check":
+        return
+    result = store.control_socket(instance, "hibernate", 9.0, dict(row, created=created))
+    require(result.get("ok") and result.get("sessionId") == sid and not result.get("childPid"),
+            "未能确认会话身份或停止进程，已取消休眠")
+
+
+def main(args):
+    try:
+        if args == ["scan"]:
+            return dict(ok=True, items=scan())
+        action, address, created = args
+        if action == "check":
+            operate(action, address, int(created))
+        else:
+            with store.lifecycle_lock():
+                operate(action, address, int(created))
+        return dict(ok=True)
+    except Refused as error:
+        return dict(ok=False, error=str(error))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError,
+            store.StoreError, sqlite3.Error, subprocess.SubprocessError):
+        return dict(ok=False, error="无法核实当前会话或正在切号，请稍后重试")
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1:]), ensure_ascii=False))

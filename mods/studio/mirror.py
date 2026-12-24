@@ -1,26 +1,19 @@
-"""Preview and guarded text-save adapter for Ferret mirrors registered on this Mac."""
+"""Preview and guarded text-save adapter using Ferret's public mirror bridge."""
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
-import sys
 import subprocess
+import sys
 import tempfile
 import time
 
-sys.path.insert(0, "/Applications/Ferret.app/Contents/Resources")
-if (__name__ == "__main__" and sys.argv[1:2] == ["detect"]
-        and not Path("/Applications/Ferret.app/Contents/Resources/remote_mcp").is_dir()):
-    print("{}")
-    sys.exit(0)
-from remote_mcp import binding, remote_ops
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ferret_bridge
 import remote_save
 from private_names import private_path
-from preview_mcp.safety import check_sensitive, max_file_bytes
 
-CONFIG = Path.home() / "Library/Application Support/Ferret/config.json"
 CACHE = Path.home() / "Library/Caches/Herdr/StudioMirrors"
 
 
@@ -28,72 +21,41 @@ class PreviewError(Exception):
     pass
 
 
-def registered(cwd):
-    where = Path(cwd).resolve()
-    if not CONFIG.is_file():
-        return None
-    records = json.loads(CONFIG.read_text()).get("workspaces", [])
-    for record in records:
-        root = Path(record["localPath"]).expanduser().resolve()
-        if root != where and root not in where.parents:
-            continue
-        ws = binding.load_binding(root)
-        if any(ws.metadata()[k] != record[k] for k in ("probeHost", "remotePath", "id", "sandbox")):
-            raise PreviewError("镜像绑定已变化，请在 Ferret 检查工作区")
-        return ws
-    return None
-
-
-def relative(ws, path):
+def check_path(path, root=None):
     p = PurePosixPath(path)
-    root = PurePosixPath(ws.remote_path)
-    if not p.is_absolute() or '..' in p.parts or not (p == root or root in p.parents):
+    if not p.is_absolute() or ".." in p.parts:
         raise PreviewError("超出镜像范围")
-    rel = p.relative_to(root)
-    if any(part.startswith('.') for part in rel.parts):
+    rel = p
+    if root is not None:
+        base = PurePosixPath(root)
+        if p != base and base not in p.parents:
+            raise PreviewError("超出镜像范围")
+        rel = p.relative_to(base)
+        if any(part.startswith(".") for part in rel.parts):
+            raise PreviewError("不预览隐藏路径")
+    elif p.name.startswith("."):
         raise PreviewError("不预览隐藏路径")
     if private_path(rel):
         raise PreviewError("不预览敏感路径")
-    try:
-        check_sensitive(p)
-        binding.normalize_remote_path(path)
-    except ValueError:
-        raise PreviewError("此路径不允许预览") from None
-    return str(rel)
 
 
-def listing(ws, path):
-    # Explicitly pass root even for full-access bindings, including during symlink resolution.
-    rows = remote_ops._request(ws.probe_host, remote_ops._HELPER, "list_dir",
-                               {"path": path, "root": ws.remote_path}, timeout=15)
-    entries = []
-    for row in rows:
-        name = row["name"]
-        if row["type"] not in ("file", "directory") or "/" in name or name.startswith("."):
+def _filter_entries(entries):
+    kept = []
+    for item in entries:
+        if not isinstance(item, str) or len(item) < 2 or item[0] not in ("d", "f"):
             continue
-        try:
-            relative(ws, str(PurePosixPath(path) / name))
-        except PreviewError:
+        name = item[1:]
+        if "/" in name or name.startswith(".") or private_path(PurePosixPath(name)):
             continue
-        entries.append(("d" if row["type"] == "directory" else "f") + name)
-    return {"entries": sorted(entries)[:500], "total": len(entries)}
+        kept.append(item)
+    return kept
 
 
-def snapshot(ws, rel, force):
-    info = remote_ops.stat_many(ws, [rel], regular_only=True)[rel]
-    if not info or info["type"] != "file":
-        raise PreviewError("远端文件已移除或不是普通文件")
-    suffix = PurePosixPath(rel).suffix.lower()
-    limit = max_file_bytes(PurePosixPath(rel))
-    if info["size"] > limit:
-        raise PreviewError("远程预览上限为 %d MB" % (limit // 1048576))
-    key = hashlib.sha256(json.dumps([ws.id, ws.probe_host, ws.remote_path, rel]).encode()).hexdigest()
-    version = "%d-%d" % (info["mtimeNs"], info["size"])
+def _store_snapshot(key, version, suffix, data, force):
     folder = CACHE / key
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = folder / (version + suffix)
-    if force or not target.exists() or target.stat().st_size != info["size"]:
-        data = remote_ops.fetch_blob(ws, rel, limit, expected=info, regular_only=True)
+    if force or not target.exists() or target.stat().st_size != len(data):
         tmp_path = None
         try:
             with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
@@ -128,40 +90,47 @@ def snapshot(ws, rel, force):
 
 
 def request(op, cwd, path="", identifier="", key="", directory=""):
+    original = modified = None
     if op == "save":
         original, modified = remote_save.consume(CACHE, directory)
-    ws = registered(cwd)
     if op == "detect":
-        if not ws:
+        if not ferret_bridge.available():
             return {}
-        root = PurePosixPath(ws.remote_path)
-        start = root
-        try:
-            rel = Path(cwd).resolve().relative_to(ws.cache_dir)
-            relative(ws, str(root / rel))
-            start = root / rel
-        except (ValueError, PreviewError):
-            pass
-        return {"id": ws.id, "name": ws.name, "root": str(root), "dir": str(start),
-                "local": str(ws.mirror_dir), "binding": remote_save.identity(ws),
-                "writable": ws.sandbox in ("workspace-write", "full-access")}
-    if not ws or ws.id != identifier:
-        raise PreviewError("镜像已解绑，请重新打开工作区")
-    rel = relative(ws, path)
-    binding.check_sandbox(ws.sandbox, "read", path, ws.remote_path)
-    if key and key != remote_save.identity(ws):
-        raise PreviewError("镜像绑定已变化，请重新打开工作区")
-    if op in ("stage", "save"):
-        if not key or ws.sandbox == "read-only":
+        reply = ferret_bridge.call_json("detect", {"cwd": str(cwd)}, timeout=8)
+        info = reply.get("mirror")
+        return info or {}
+    if not ferret_bridge.available():
+        raise PreviewError("未安装支持镜像接口的 Ferret")
+    check_path(path)
+    if op == "stage":
+        if not key:
             raise PreviewError("镜像不可写")
-        binding.check_sandbox(ws.sandbox, "write", path, ws.remote_path)
-        if op == "stage":
-            return {"directory": remote_save.stage(CACHE)}
-        return remote_save.save(ws, rel, key, original, modified, binding, remote_ops)
+        # Confirm writable binding before staging any local draft folder.
+        info = ferret_bridge.call_json("detect", {"cwd": str(cwd)}, timeout=8).get("mirror")
+        if not info or info.get("id") != identifier or info.get("binding") != key:
+            raise PreviewError("镜像绑定已变化，请重新打开工作区")
+        check_path(path, info.get("root"))
+        if not info.get("writable"):
+            raise PreviewError("镜像不可写")
+        return {"directory": remote_save.stage(CACHE)}
+    if op == "save":
+        if not key:
+            raise PreviewError("镜像不可写")
+        return remote_save.save_via_bridge(cwd, identifier, key, path, original, modified)
     if op == "list":
-        return listing(ws, path)
+        reply = ferret_bridge.call_json(
+            "list", {"cwd": str(cwd), "id": identifier, "binding": key, "path": path}, timeout=30
+        )
+        entries = _filter_entries(reply.get("entries") or [])
+        return {"entries": entries[:500], "total": int(reply.get("total", len(entries)))}
     if op in ("get", "refresh"):
-        return snapshot(ws, rel, op == "refresh")
+        meta, data = ferret_bridge.call_fetch(
+            {"cwd": str(cwd), "id": identifier, "binding": key, "path": path, "previewLimit": True},
+            timeout=120,
+        )
+        suffix = PurePosixPath(path).suffix.lower()
+        cache_key = hashlib.sha256(json.dumps([identifier, key, path]).encode()).hexdigest()
+        return _store_snapshot(cache_key, meta["version"], suffix, data, op == "refresh")
     raise PreviewError("不支持的预览操作")
 
 
@@ -169,12 +138,16 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         result = request(*sys.argv[1:])
-    except PreviewError as exc:
+    except (PreviewError, ferret_bridge.BridgeError) as exc:
         result = {"error": str(exc)}
     except PermissionError:
         result = {"error": "远程访问被拒绝，请检查权限"}
     except (TimeoutError, subprocess.TimeoutExpired):
         result = {"error": "远程操作超时，请检查连接后重试"}
     except Exception:
-        result = {"error": "远端保存未确认，请检查连接和写入权限" if sys.argv[1:2]==["save"] else "远程读取失败，请检查 Ferret 绑定和 SSH 连接后刷新"}
+        result = {
+            "error": "远端保存未确认，请检查连接和写入权限"
+            if sys.argv[1:2] == ["save"]
+            else "远程读取失败，请检查 Ferret 绑定和 SSH 连接后刷新"
+        }
     print(json.dumps(result, ensure_ascii=False))
