@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:29:47 +08:00**
+最后更新 **2026-12-25 01:32:55 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 01:32:55 +08:00** 待办与工作区通过 mods/studio/frame.js 共用整行高亮和分隔线，替代先前 32 高的标题。运行 `node tests/todos.cjs && node tests/sidebar.cjs`。独立预览 .cache/todo/row-top.png 与 aligned-card.png，完整测试 log/todo-rows.log 通过，已热装并检查，备份见 log/todo-rows-install.log。
 
 - **2026-12-25 01:29:47 +08:00** 待办标题保持 32 高，高亮上方留 6、下方留 5。运行 `node tests/todos.cjs`。已热装，完整测试 log/todo-hover.log，备份 log/todo-hover-install.log，独立高亮预览 .cache/todo/hover-card.png。
 

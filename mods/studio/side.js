@@ -1,6 +1,6 @@
 import { todoTab } from "./todo_drop.js";
 import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
-import { frameTheme } from "./frame.js";
+import { frameTheme, sidebarColors, sidebarMetrics, sidebarDivider, sidebarGroupRow } from "./frame.js";
 import { inboxList, syncInbox } from "./inbox.js";
 import { addWorkspace, launchWorkspace, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
@@ -155,20 +155,6 @@ function helperRow(view,item,t,colors,indent,buttonInset,actionWidth) {
 }
 
 // Reserve a solid highlight for the selected conversation. Groups share one glass surface.
-function sidebarColors(dark,t) {
-  if(t?.nordic) return {
-    line:t.border,current:dark?"#9cb8c618":"#ffffff65",selected:t.selected,
-    ink:t.foreground,hover:t.hover,marker:t.accent,
-  };
-  return dark ? {
-    line:"#a0b4d332", current:"#ffffff0e",
-    selected:"#2d4870", ink:"#e3efff", hover:"#293448", marker:"#9fc5ff",
-  } : {
-    line:"#4058822b", current:"#ffffff73",
-    selected:"#c9defb", ink:"#173f7a", hover:"#dce4ef", marker:"#285caa",
-  };
-}
-
 function frameAction(t,id,glyph,label,tip,fn) {
   return action(id,glyph,label,tip,fn,false,t);
 }
@@ -259,17 +245,16 @@ export function sidebar(view) {
   const current=focused()?.terminal;
   view.focusedHelper=current;
   const rows=[];
-  const listInset=5, buttonInset=6, actionWidth=27, rowGap=4;
+  const {listInset,buttonInset,actionWidth,rowGap,groupGap}=sidebarMetrics;
   const indent=buttonInset+actionWidth+rowGap;
   const countWidth=Math.max(2,...list.map(s=>String(s.tabs.length).length))*8;
   view.folded ??= new Map();
   for(const s of list) {
     const folded=view.folded.get(s.id) ?? !s.active;
-    if(rows.length) rows.push(div().h(1).flex_none().mx(8).my(3).bg(colors.line));
-    const group=v_flex().flex_none().w_full().gap(2);
+    if(rows.length) rows.push(sidebarDivider(colors));
+    const group=v_flex().flex_none().w_full().gap(groupGap);
     rows.push(group);
-    group.child(h_flex().id(s.id).h(35).px(buttonInset).flex_none().items_center().rounded(7).gap(rowGap)
-      .cursor_pointer().hover(x=>x.bg(colors.hover))
+    group.child(sidebarGroupRow(s.id,colors)
       .on_click((_,cx)=>{
         if(s.pending) return launchWorkspace(s);
         view.folded.set(s.id,s.active ? !folded : false);

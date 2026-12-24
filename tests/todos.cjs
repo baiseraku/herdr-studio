@@ -1,5 +1,5 @@
 const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=["todo_drop","todos"].map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8"))
+const source=["frame","todo_drop","todos"].map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8"))
   .join("\n").replace(/^import .*$/gm,"").replaceAll("export ","");
 const nodes=new Map(),storage=new Map(),shared=new Map(),calls=[],messages=[],timers=[],jobs=[];
 let renders=0,reads=0,tab="a",busy=false,split=false,switchAway=false,created=12;
@@ -25,7 +25,7 @@ const cx={
 };
 const pane={terminal:"t1",pane:"p1",tab:"a",name:"demo",status:"idle"};
 const env={
-  div:el,h_flex:el,v_flex:el,icon:el,View:class{},theme:()=>({}),frameTheme:()=>({}),
+  div:el,h_flex:el,v_flex:el,icon:el,View:class{},theme:()=>({}),
   action:(id,g,l,t,fn)=>el().id(id).on_click(()=>fn(cx)),
   settings:()=>({zoom:1}),checking:()=>false,host:()=>({active:true}),focused:()=>focus,
   run:(name,args)=>{
@@ -68,8 +68,10 @@ async function up(x,y,row=false) {
 }
 async function main() {
   api.initTodos(v,cx);render();
-  assert.equal(get("todo-title").h,24);
-  assert.equal(get("todo-add").h,24);
+  const title=get("todo-title");
+  assert.deepEqual([get("todo-panel").px,title.h,title.px,title.gap,title.rounded],[5,35,6,4,7]);
+  assert.equal(title.hover(el()).props.bg,"#dce4ef");
+  assert.equal(get("todo-add").size,27);
   click("todo-add");
   const editor=get("todo-editor");
   assert.equal(editor.track_focus,v.todoFocus);

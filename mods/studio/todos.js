@@ -2,7 +2,7 @@ import { div, View } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { notify, settings, theme } from "herdr";
 import { action, icon } from "./ui.js";
-import { frameTheme } from "./frame.js";
+import { frameTheme, sidebarColors, sidebarMetrics, sidebarDivider, sidebarGroupRow } from "./frame.js";
 import { watchTodoDrag, fillTodo, grabTodo, flipTodo } from "./todo_drop.js";
 
 const editorContext="StudioTodoEditor",saveAction="studio_todo_save";
@@ -27,8 +27,8 @@ export function initTodos(view,cx) {
   // inbox, status and sleep controls stay in their retained parent.
   view.todoPanel=cx.new(class TodoPanel extends View {
     render() {
-      const t=frameTheme(theme(),settings());
-      return watchTodoDrag(view,todoStack(view,t).id("todo-panel").text_color(t.foreground));
+      const pref=settings(),t=frameTheme(theme(),pref);
+      return watchTodoDrag(view,todoStack(view,t,sidebarColors(pref.dark,t)).id("todo-panel").text_color(t.foreground));
     }
   });
   try {
@@ -206,8 +206,10 @@ function todoDeck(view,rows,index,t) {
   return deck.child(windowBox);
 }
 
-export function todoStack(view,t) {
-  const box=v_flex().mx(7).min_h(0).border_t(1).border_color(t.border).gap(3);
+export function todoStack(view,t,colors) {
+  const {listInset,actionWidth,groupGap}=sidebarMetrics;
+  const box=v_flex().px(listInset).min_h(0).child(sidebarDivider(colors));
+  const content=child=>box.child(v_flex().mt(groupGap).mx(2).min_h(0).child(child));
   if(view.todoError) return box.child(div().p(8).child("待办记录读取失败"));
   // A pointer move never needs to walk the saved history. All edits replace
   // the array, so both filtered lists stay valid for the entire gesture.
@@ -224,27 +226,32 @@ export function todoStack(view,t) {
   const choice=view.todoChoice;
   const title=choice?"选择目标分屏":view.todoEdit?(view.todoEdit.text?"编辑待办":"新建待办"):
     history?"已发送":view.todoDrag?.token?"填入输入框":"待办";
-  const bar=h_flex().h(32).pt(4).flex_none().items_center().gap(3)
-    .child(h_flex().id("todo-title").h(24).flex_1().min_w(0).items_center().gap(5).px(6)
-      .text_size(12).text_color(t.muted).font_semibold().rounded(7)
-      .when(!view.todoEdit && !choice,x=>x.cursor_pointer().hover(y=>y.bg(t.hover))
-        .on_click((_,cx)=>{
-          if(rows.length) view.todoFolded=!view.todoFolded;
-          else editTodo(view,null,cx);
-          cx.notify();
-        }))
+  const interactive=!view.todoEdit && !choice;
+  const bar=sidebarGroupRow("todo-title",colors,interactive)
+    .when(interactive,x=>x.on_click((_,cx)=>{
+      if(rows.length) view.todoFolded=!view.todoFolded;
+      else editTodo(view,null,cx);
+      cx.notify();
+    }))
+    .child(h_flex().flex_1().min_w(0).items_center().gap(6).pl(2)
+      .text_size(12).text_color(t.muted).font_semibold()
       .child(icon("todo",15))
       .child(div().truncate().child(title))
-      .when(!view.todoEdit && !choice && rows.length,x=>x.child(div().text_size(11).child(view.todoFolded?String(rows.length):(index+1)+"/"+rows.length))));
+      .when(interactive && rows.length,x=>x.child(div().text_size(11)
+        .child(view.todoFolded?String(rows.length):(index+1)+"/"+rows.length))));
   if(choice) {
-    bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t).h(24));
-    return box.child(bar).child(v_flex().id("todo-choices").max_h(120).overflow_y_scrollbar()
+    bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t).size(actionWidth));
+    box.child(bar);
+    return content(v_flex().id("todo-choices").max_h(120).overflow_y_scrollbar()
       .children(choice.list.map(p=>h_flex().id("todo-pane-"+p.id).h(31).flex_none().px(6)
         .cursor_pointer().rounded(7).items_center().hover(x=>x.bg(t.hover))
         .on_click((_,cx)=>view.fillCard(choice.card,p,cx))
         .child(div().truncate().child(p.id+" · "+p.name)))));
   }
-  if(view.todoEdit) return box.child(bar).child(todoEditor(view,t));
+  if(view.todoEdit) {
+    box.child(bar);
+    return content(todoEditor(view,t));
+  }
   if(rows.length>1 && !view.todoFolded && !view.todoDrag?.token) {
     for(const step of [-1,1]) bar.child(action("todo-page-"+step,step<0?"prevPage":"nextPage","",
       step<0?"上一张":"下一张",()=>flipTodo(view,rows,index,step),false,t).size(21));
@@ -252,8 +259,8 @@ export function todoStack(view,t) {
   if(sent.length) bar.child(action("todo-history","loading","",history?"返回待办":"已发送 · "+sent.length,()=>{
     view.todoHistory=!history;view.todoFolded=false;view.todoDelete=null;
   },history,t).size(22));
-  bar.child(action("todo-add","plus","","新建待办",cx=>editTodo(view,null,cx),false,t).h(24));
+  bar.child(action("todo-add","plus","","新建待办",cx=>editTodo(view,null,cx),false,t).size(actionWidth));
   box.child(bar);
-  if(!view.todoFolded && rows.length) box.child(todoDeck(view,rows,index,t));
+  if(!view.todoFolded && rows.length) return content(todoDeck(view,rows,index,t));
   return box;
 }
