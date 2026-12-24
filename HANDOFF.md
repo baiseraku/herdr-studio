@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:27:42 +08:00**
+最后更新 **2026-12-25 01:29:47 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 01:29:47 +08:00** 待办标题保持 32 高，高亮上方留 6、下方留 5。运行 `node tests/todos.cjs`。已热装，完整测试 log/todo-hover.log，备份 log/todo-hover-install.log，独立高亮预览 .cache/todo/hover-card.png。
 
 - **2026-12-25 01:27:42 +08:00** 待办编辑器单独绑定 ⌘ Enter，普通回车换行。Herdr 实窗验证两行文字生成一张卡，已移除测试卡。图标中心各距边缘 20，正文与图标区域间隔 8，删除提示左内边距 14。运行 `node tests/todos.cjs`。已热装，完整测试见 log/todo-icons.log，备份见 log/todo-{key,spacing,icons}-install.log。独立窗口预览见 .cache/todo/{normal,confirm}-card.png。
 

@@ -224,8 +224,8 @@ export function todoStack(view,t) {
   const choice=view.todoChoice;
   const title=choice?"选择目标分屏":view.todoEdit?(view.todoEdit.text?"编辑待办":"新建待办"):
     history?"已发送":view.todoDrag?.token?"填入输入框":"待办";
-  const bar=h_flex().h(32).flex_none().items_center().gap(3)
-    .child(h_flex().id("todo-title").h_full().flex_1().min_w(0).items_center().gap(5).px(6)
+  const bar=h_flex().h(32).pt(4).flex_none().items_center().gap(3)
+    .child(h_flex().id("todo-title").h(24).flex_1().min_w(0).items_center().gap(5).px(6)
       .text_size(12).text_color(t.muted).font_semibold().rounded(7)
       .when(!view.todoEdit && !choice,x=>x.cursor_pointer().hover(y=>y.bg(t.hover))
         .on_click((_,cx)=>{
@@ -237,7 +237,7 @@ export function todoStack(view,t) {
       .child(div().truncate().child(title))
       .when(!view.todoEdit && !choice && rows.length,x=>x.child(div().text_size(11).child(view.todoFolded?String(rows.length):(index+1)+"/"+rows.length))));
   if(choice) {
-    bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t));
+    bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t).h(24));
     return box.child(bar).child(v_flex().id("todo-choices").max_h(120).overflow_y_scrollbar()
       .children(choice.list.map(p=>h_flex().id("todo-pane-"+p.id).h(31).flex_none().px(6)
         .cursor_pointer().rounded(7).items_center().hover(x=>x.bg(t.hover))
@@ -252,7 +252,7 @@ export function todoStack(view,t) {
   if(sent.length) bar.child(action("todo-history","loading","",history?"返回待办":"已发送 · "+sent.length,()=>{
     view.todoHistory=!history;view.todoFolded=false;view.todoDelete=null;
   },history,t).size(22));
-  bar.child(action("todo-add","plus","","新建待办",cx=>editTodo(view,null,cx),false,t));
+  bar.child(action("todo-add","plus","","新建待办",cx=>editTodo(view,null,cx),false,t).h(24));
   box.child(bar);
   if(!view.todoFolded && rows.length) box.child(todoDeck(view,rows,index,t));
   return box;

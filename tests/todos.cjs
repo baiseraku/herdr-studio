@@ -68,6 +68,8 @@ async function up(x,y,row=false) {
 }
 async function main() {
   api.initTodos(v,cx);render();
+  assert.equal(get("todo-title").h,24);
+  assert.equal(get("todo-add").h,24);
   click("todo-add");
   const editor=get("todo-editor");
   assert.equal(editor.track_focus,v.todoFocus);
