@@ -2,7 +2,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict");
 const source=["todo_drop","todos"].map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8"))
   .join("\n").replace(/^import .*$/gm,"").replaceAll("export ","");
 const nodes=new Map(),storage=new Map(),shared=new Map(),calls=[],messages=[],timers=[],jobs=[];
-let renders=0,reads=0,tab="a",busy=false,split=false,refuse=false,created=12;
+let renders=0,reads=0,tab="a",busy=false,split=false,switchAway=false,created=12;
 function el() {
   const props={},w=new Proxy({props},{get:(obj,k)=>k==="props"?props:(...args)=>{
     if(k==="when") return args[0]?args[1](w):w;
@@ -13,7 +13,11 @@ function el() {
   }});
   return w;
 }
+let clip="previous",draft="existing ",focus={pane:"p1",terminal:"t1",tab:"a"},copyDuringPaste=false;
+const operations=[];
 const cx={
+  read_from_clipboard:()=>clip,write_to_clipboard:v=>clip=v,
+  sleep:async ms=>{if(ms===100 && copyDuringPaste) clip="new copy";},
   new:Panel=>new Panel(),notify:()=>renders++,stop_propagation(){},
   timer:{after:(_,fn)=>timers.push(fn)},spawn:fn=>jobs.push(fn(cx))
 };
@@ -21,7 +25,12 @@ const pane={terminal:"t1",pane:"p1",tab:"a",name:"demo",status:"idle"};
 const env={
   div:el,h_flex:el,v_flex:el,icon:el,View:class{},theme:()=>({}),frameTheme:()=>({}),
   action:(id,g,l,t,fn)=>el().id(id).on_click(()=>fn(cx)),
-  settings:()=>({zoom:1}),checking:()=>false,host:()=>({active:true}),focused:()=>({}),
+  settings:()=>({zoom:1}),checking:()=>false,host:()=>({active:true}),focused:()=>focus,
+  run:(name,args)=>{
+    operations.push([name,args]);
+    if(name==="pane.focus") focus={...pane};
+    if(name==="terminal.paste") draft+=clip;
+  },
   Textarea:{new:el},TextareaState:{new:()=>({set_value(s){this.s=s;},value(){return this.s;},focus(){},blur(){}})},
   localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
   notify:m=>messages.push(m.title),shared:k=>shared.get(k),setShared:(k,v)=>shared.set(k,v),
@@ -34,7 +43,7 @@ const env={
   window:{viewport_size:()=>({height:800})},
   hc:async args=>{
     calls.push(args);
-    if(args[1]==="send") return {code:refuse?1:0,stdout:'{"turn":0}'};
+    if(switchAway) focus={pane:"p2",terminal:"t2",tab:"a"};
     return {code:0,stdout:JSON.stringify({address:"t1",created_ms:created,reported:true,state:"live",
       foreground:{pid:1,name:"codex"},status:{app:"codex",state:"idle"}})};
   }
@@ -97,18 +106,28 @@ async function main() {
   split=true;down(body);move(50,0);await up(480,300);
   assert.equal(v.todoChoice.list.length,2);click("todo-dismiss");split=false;
   assert.equal(calls.length,0);
-  refuse=true;down(body);move(50,0);await up(480,300);
-  assert.equal(v.todos[0],first);assert.equal(calls.length,2);
-  refuse=false;down("todo-grip-"+first.id);move(0,-80);await up(90,150,true);
-  assert.equal(calls.length,4);
-  assert.deepEqual(calls[3],["--json","send","--if","idle","--","t1",first.text]);
-  assert(v.todos[0].sent);
+  const snapshot=storage.get("studio.todos.v1");
+  switchAway=true;down(body);move(50,0);await up(480,300);
+  assert.equal(draft,"existing ");assert.equal(clip,"previous");assert.equal(operations.length,0);
+  switchAway=false;down("todo-grip-"+first.id);move(0,-80);await up(90,150,true);
+  assert.deepEqual(operations,[["pane.focus",{pane:"p1"}],["terminal.paste",undefined]]);
+  assert.equal(draft,"existing --test $HOME");assert.equal(clip,"previous");
+  assert.equal(v.todos[0],first);assert.equal(storage.get("studio.todos.v1"),snapshot);
+  copyDuringPaste=true;
+  down(body);move(60,0);await up(480,300);
+  assert.equal(clip,"new copy");assert.equal(operations.length,3);
+  assert.equal(draft,"existing --test $HOME--test $HOME");
+  assert.equal(storage.get("studio.todos.v1"),snapshot);
+  assert.deepEqual(calls,Array(3).fill(["--json","get","t1"]));
+  assert(!/["'](?:send|keys|terminal[.]send_key)["']/.test(source.split("function fillTodo")[1].split("function routeTodo")[0]));
+  // Historical receipts from the previous version remain recoverable.
+  storage.set("studio.todos.v1",JSON.stringify([{...first,sent:1,to:"demo"},...v.todos.slice(1)]));
+  v={};api.initTodos(v,cx);render();
   click("todo-history");down(body);move(0,-10);render();
   assert(Number.isFinite(get("todo-layer-0").top));await up(500,300);
   click("todo-back-"+first.id);click("todo-delete-"+first.id);click("todo-keep");
   click("todo-delete-"+first.id);click("todo-remove");assert.equal(v.todos.length,2);
-  down("todo-body-"+second.id);move(60,0);await up(480,300);
-  assert.equal(calls.length,6);assert.equal(v.todos[0].id,second.id);assert(v.todos[0].sent);
-  console.log("Todo storage, animation, drag routing, guards, history and deletion passed");
+  assert.equal(v.todos[0].id,second.id);assert(!v.todos[0].sent);
+  console.log("Todo storage, animation, paste without submit, focus guards, history and deletion passed");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

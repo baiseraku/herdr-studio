@@ -3,7 +3,7 @@ import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { notify, settings, theme } from "herdr";
 import { action, icon } from "./ui.js";
 import { frameTheme } from "./frame.js";
-import { watchTodoDrag, deliverTodo, grabTodo, flipTodo } from "./todo_drop.js";
+import { watchTodoDrag, fillTodo, grabTodo, flipTodo } from "./todo_drop.js";
 
 const todoStore="studio.todos.v1";
 const todoWarn=title=>notify({title,level:"warning"});
@@ -40,22 +40,17 @@ export function initTodos(view,cx) {
     return;
   }
   view.todoInput=TextareaState.new({placeholder:"写下要交给 Agent 的任务…",rows:3});
-  view.submitTodo=(card,target,cx)=>{
+  view.fillCard=(card,target,cx)=>{
     if(view.todoBusy || !view.todos.includes(card) || card.sent || view.todoEdit) return;
     view.todoChoice=null;
     view.todoBusy=card;
     cx.notify();
     cx.spawn(async cx=>{
       try {
-        await deliverTodo(target,card.text,()=>!view.closed && view.todoBusy===card && view.todos.includes(card));
-        const sent={...card,sent:Date.now(),to:target.name,address:target.id};
-        const next=[sent,...view.todos.filter(c=>c!==card)];
-        if(!saveTodos(view,next)) {
-          view.todos=next;
-          todoWarn("已发送，但未保存记录。重新打开后请勿重复发送");
-        } else notify({title:"已发送至 "+target.name,body:"可在「已发送」中查看这张卡片"});
+        await fillTodo(target,card.text,
+          ()=>!view.closed && view.todoBusy===card && view.todos.includes(card),cx);
       } catch(err) {
-        todoWarn(err.message||"投递未确认，请检查对话");
+        todoWarn(err.message||"请检查对话输入框");
       } finally {
         view.todoBusy=null;
         if(!view.closed) cx.notify();
@@ -126,12 +121,12 @@ function todoCard(view,card,t,deck) {
     },false,t));
   if(!card.sent && !view.todoBusy) row.child(
     h_flex().id("todo-grip-"+key).w(20).h_full().items_center().justify_center().cursor_grab()
-      .tooltip("拖到侧栏对话或右侧对话区发送")
+      .tooltip("拖到侧栏对话或右侧对话区，仅填入输入框")
       .on_mouse_down("left",(e,cx)=>grabTodo(view,card,e,cx))
       .child(icon("grip",16,dragging?t.accent:t.muted)));
   else row.child(icon(busy?"wait":"send",14,t.muted));
   const body=v_flex().id("todo-body-"+key).flex_1().min_w(0).justify_center().h_full()
-    .tooltip(card.text+(card.sent?"\n已发送至 "+card.to:"\n点击编辑 · 上下拖动翻看 · 向右拖入对话发送"))
+    .tooltip(card.text+(card.sent?"\n已发送至 "+card.to:"\n点击编辑 · 上下拖动翻看 · 向右拖入输入框，手动发送"))
     .child(div().truncate().text_size(13).font_medium().child(summary(card)))
     .when(!!card.sent,x=>x.child(div().truncate().text_size(11).text_color(t.muted).child(card.to)));
   if(!view.todoBusy) {
@@ -211,8 +206,8 @@ export function todoStack(view,t) {
     view.todoIndex=Math.max(0,rows.findIndex(c=>c.id===view.todoTop));
   const index=view.todoIndex;
   const choice=view.todoChoice;
-  const title=choice?"选择接收分屏":view.todoEdit?(view.todoEdit.text?"编辑待办":"新建待办"):
-    history?"已发送":view.todoDrag?.token?"拖入对话":"待办";
+  const title=choice?"选择目标分屏":view.todoEdit?(view.todoEdit.text?"编辑待办":"新建待办"):
+    history?"已发送":view.todoDrag?.token?"填入输入框":"待办";
   const bar=h_flex().h(32).flex_none().items_center().gap(3)
     .child(h_flex().id("todo-title").h_full().flex_1().min_w(0).items_center().gap(5).px(6)
       .text_size(12).text_color(t.muted).font_semibold().rounded(7)
@@ -226,11 +221,11 @@ export function todoStack(view,t) {
       .child(div().truncate().child(title))
       .when(!view.todoEdit && !choice && rows.length,x=>x.child(div().text_size(11).child(view.todoFolded?String(rows.length):(index+1)+"/"+rows.length))));
   if(choice) {
-    bar.child(action("todo-dismiss","close","","取消发送",()=>{view.todoChoice=null;},false,t));
+    bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t));
     return box.child(bar).child(v_flex().id("todo-choices").max_h(120).overflow_y_scrollbar()
       .children(choice.list.map(p=>h_flex().id("todo-pane-"+p.id).h(31).flex_none().px(6)
         .cursor_pointer().rounded(7).items_center().hover(x=>x.bg(t.hover))
-        .on_click((_,cx)=>view.submitTodo(choice.card,p,cx))
+        .on_click((_,cx)=>view.fillCard(choice.card,p,cx))
         .child(div().truncate().child(p.id+" · "+p.name)))));
   }
   if(view.todoEdit) return box.child(bar).child(todoEditor(view,t));

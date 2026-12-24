@@ -1,4 +1,4 @@
-import { agents, checking, focused, hc, layout, notify, panes, settings, shared, setShared, spaces, terminals, window as host } from "herdr";
+import { agents, checking, focused, hc, layout, notify, panes, run, settings, shared, setShared, spaces, terminals, window as host } from "herdr";
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { icon } from "./ui.js";
@@ -37,28 +37,51 @@ function verifyTodo(target) {
   if((sleep?.created===created && sleep?.sleeping) ||
     (op?.key===id+"@"+created && op.until>Date.now())) return "请先打开这个对话，等它唤醒后再拖入";
   if(!current || !created || current.created!==created || current.app!==app) return "对话已变化，请重新拖入";
-  if(current.shell || !app || !current.live || id.startsWith("-")) return "只能投递到在线 Agent 对话";
+  if(current.shell || !app || !current.live || id.startsWith("-")) return "只能填入在线 Agent 对话";
   if(!current.ready) return "对话正在工作或等待确认，请稍后再试";
   return null;
 }
 
-// Re-read the core after dropping. Pass text as a literal argument, including
-// multiline prompts and leading dashes. Never type keys into a focused shell.
-export async function deliverTodo(target,text,valid) {
+function onTarget(target) {
+  const f=focused();
+  return host()?.active!==false && !f?.shown && f?.tab===target.tab &&
+    f.pane===target.pane && f.terminal===target.id;
+}
+
+// Paste only. A terminal without bracketed paste can interpret a newline as
+// Return. Keep the original card intact and use a single line for the draft.
+export async function fillTodo(target,text,valid,cx) {
+  const value=text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g," ").trim();
+  if(!value) throw Error("待办内容为空");
   const refused=verifyTodo(target);
   if(refused) throw Error(refused);
+  if(!valid() || host()?.active===false) return;
+  if(!onTarget(target)) {
+    run("pane.focus",{pane:target.pane});
+    // Herdr applies focus after the callback returns. Do not paste into the
+    // previous pane or reclaim focus if the user switches away meanwhile.
+    await cx.sleep(65);
+  }
+  if(!valid() || !onTarget(target)) throw Error("请先打开目标对话，再拖入待办");
   const res=await hc(["--json","get",target.id]);
   const k=res.code===0?JSON.parse(res.stdout):null;
-  if(!valid() || verifyTodo(target) || !k || k.address!==target.id || k.created_ms!==target.created ||
-    !k.reported || k.state!=="live" || k.status?.app!==target.app || !available(k.status.state) ||
+  if(!valid() || !onTarget(target) || verifyTodo(target) || !k || k.address!==target.id ||
+    k.created_ms!==target.created || !k.reported || k.state!=="live" ||
+    k.status?.app!==target.app || !available(k.status.state) ||
     !k.foreground?.pid || /^(?:zsh|sh|bash|fish|login|ssh)$/i.test(k.foreground.name))
-    throw Error("对话状态已变化，未发送");
-  // Core accepts --if idle but has no --if done. Never force past a draft
-  // or a confirmation prompt, and never retry an ambiguous acknowledgement.
-  const guard=k.status.state==="idle"?["--if","idle"]:[];
-  const receipt=await hc(["--json","send",...guard,"--",target.id,text]);
-  if(receipt.code!==0) throw Error("投递未确认，请检查对话和输入栏后再试");
-  if(JSON.parse(receipt.stdout)?.turn==null) throw Error("未收到回执，请先核对对话");
+    throw Error("对话状态已变化，未填入");
+  const previous=cx.read_from_clipboard();
+  cx.write_to_clipboard(value);
+  try {
+    if(cx.read_from_clipboard()!==value || !onTarget(target)) throw Error("未能填入，请检查输入框");
+    run("terminal.paste");
+  } finally {
+    // Never overwrite a newer copy operation while the host handles paste.
+    if(typeof previous==="string" && previous!==value) {
+      await cx.sleep(100);
+      if(cx.read_from_clipboard()===value) cx.write_to_clipboard(previous);
+    }
+  }
 }
 
 function routeTodo(view,drag,tab,cx,body=false) {
@@ -71,11 +94,11 @@ function routeTodo(view,drag,tab,cx,body=false) {
   if(list.length>1) {
     view.todoChoice={list,card:drag.card};
     cx.notify();
-  } else view.submitTodo(drag.card,list[0],cx);
+  } else view.fillCard(drag.card,list[0],cx);
 }
 
-// Commit to browsing or sending once per press. Crossing another row after
-// flipping the deck must never dispatch a card.
+// Commit to browsing or filling once per press. Crossing another row after
+// flipping the deck must never fill a draft.
 export function flipTodo(view,rows,index,step) {
   if(!rows.length) return;
   const i=((index+step)%rows.length+rows.length)%rows.length;
@@ -168,8 +191,8 @@ export function todoHeader(view,normal,t) {
   const dragging=g?.token && g.until>Date.now();
   const content=dragging?h_flex().size_full().px(12).items_center().gap(8).rounded(9)
     .bg(t.selected).text_color(t.accent).text_size(13).font_semibold()
-    .child(icon("send",16)).child(div().truncate().child(
-      g.split?"松开后选择接收待办的分屏":"拖到下方对话区，松开发送待办")):normal;
+    .child(icon("todo",16)).child(div().truncate().child(
+      g.split?"松开后选择要填入的分屏":"松开填入对话输入框，手动发送")):normal;
   return div().id("todo-terminal-drop").size_full().child(content)
     .on_window_mouse_up("left",e=>{
       const current=shared(gestureKey);

@@ -1,11 +1,12 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:16:16 +08:00**
+最后更新 **2026-12-25 01:21:04 +08:00**
 
 ## 状态快照
 
-- **2026-12-25 01:16:16 +08:00** feat/sidebar-todos 已同步 main 的 dfa470c，热装 [侧栏待办](TODOS.md)，尚未合入 main。运行 `node tests/todos.cjs` 验证。mods/studio/todos.js 使用独立 GPUI 子视图和原生位移、透明度过渡，todo_drop.js 区分翻卡与发送。自动化测试中 1000 次移动仅请求 34 次局部刷新，翻卡未查询对话。发送经 Core 回执确认，任务完成状态仍看对话。
-  - 全套测试和源码检查见 log/todos-final.log。隔离窗口动画采样见 .cache/todo/frame*.small.png，投递使用隔离接收端，未在真实 Agent 上手动拖放。安装备份见 log/todo-install.log。安装后模块检查通过，活动对话未变，窗口无报错。测试窗口和隔离 Core 已关闭。
+- **2026-12-25 01:21:04 +08:00** main 已从 dfa470c 快进合并 feat/sidebar-todos 的 787a7ed，随后按要求改成[拖放只填入输入框](TODOS.md)并热装，未推送。运行 `node tests/todos.cjs`。todo_drop.js 在目标分屏聚焦、身份和状态复核后调用 terminal.paste，不再提交或归档。换行和控制字符合并为空格。暂用系统剪贴板，仅恢复未被替换的纯文本。旧版已发送记录可移回待办。
+  - 全测与检查见 log/todos-draft.log，本机备份见 log/todos-draft-install.log。热装后窗口无报错，活动对话不变。填入与焦点切换使用模拟测试，未改动真实 Agent 草稿。
+- **2026-12-25 01:16:16 +08:00** 初版使用独立 GPUI 子视图和原生过渡。模拟 1000 次移动仅请求 34 次局部刷新，翻卡未查询对话。全测 log/todos-final.log，动画采样 .cache/todo/frame*.small.png，备份 log/todo-install.log。隔离接收端验证过的自动发送路径现已移除。测试窗口和隔离 Core 已关闭。
 
 - **2026-12-25 01:14:25 +08:00** main 已从 180c5f9 快进合并 fix/per-agent-branches 至 2709e7c，并运行 `python3 -B install.py` 热更新。未推送。接手先执行 `herdr-app status` 核对 Studio 和 errors。已运行的 Agent 保持原工作目录，切换右下角分支后可用「复制路径」告知 Agent。
 
