@@ -1,8 +1,9 @@
 import { frameTheme } from "./frame.js";
+import { inboxList, syncInbox } from "./inbox.js";
 import { addWorkspace, launchWorkspace, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, window as host } from "herdr";
+import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, checking, window as host } from "herdr";
 import { action, icon, header, stateLabel } from "./ui.js";
 
 function menu(tab,target) {
@@ -10,7 +11,7 @@ function menu(tab,target) {
 }
 
 export function programIcon(program,size,color) {
-  if(!program?.icon || program.shell) return icon("terminal",size,color);
+  if(!program?.icon || program.shell) return icon("shell",size,color);
   const glyph=program.tint ? svg(program.icon).text_color(color) : image(program.icon);
   return glyph.size(size).flex_none();
 }
@@ -22,8 +23,8 @@ function titleOf(p,tab) {
 }
 
 function statusMark(t,status) {
-  if(status==="working") return icon("loader",14,t.working).spin(900);
-  if(status==="blocked") return icon("triangle-alert",14,t.blocked);
+  if(status==="working") return icon("wait",14,t.working);
+  if(status==="blocked") return icon("blocked",14,t.blocked);
   return div().size(6).rounded_full().bg(t[status]||t.dim);
 }
 
@@ -42,13 +43,16 @@ function conversationTree(list,all,core) {
     if(!children.has(k.parent)) children.set(k.parent,[]);
     children.get(k.parent).push(k);
   }
-  const running=[], seen=new Set();
+  const running=[], seen=new Set(), conversations=new Map();
+  const live=new Map(core.map(k=>[k.address,k]));
   const busy=status=>status==="working" || status==="blocked";
   for(const [terminal,pane] of attached) {
     const {space,tab,helpers}=tabs.get(pane.tab);
     const title=tab.panes>1 ? titleOf(pane,{index:tab.index}) : titleOf(pane,tab);
-    if(busy(pane.status)) running.push({terminal,pane:pane.pane,status:pane.status,title,
-      space:space.name,program:pane.program,active:space.active && tab.active && pane.focused});
+    const entry={terminal,pane:pane.pane,status:pane.status,title,
+      space:space.name,program:pane.program,active:space.active && tab.active && pane.focused};
+    if(busy(pane.status)) running.push(entry);
+    if(live.get(terminal)?.state==="live") conversations.set(terminal,entry);
     function append(parent,parentTitle,depth) {
       for(const k of children.get(parent)||[]) {
         if(seen.has(k.address) || k.address===terminal) continue;
@@ -60,6 +64,7 @@ function conversationTree(list,all,core) {
         helpers.push(child);
         // A helper kept as a tab has its own activity and descendants there.
         if(ownPane) continue;
+        conversations.set(k.address,child);
         if(busy(k.status)) running.push(child);
         append(k.address,child.title,depth+1);
       }
@@ -67,7 +72,20 @@ function conversationTree(list,all,core) {
     append(terminal,title,1);
   }
   running.sort((a,b)=>Number(b.status==="blocked")-Number(a.status==="blocked"));
-  return {tabs,running};
+  for(const [address,entry] of conversations) {
+    const k=live.get(address);
+    conversations.set(address,{...entry,created:k.created_ms??null,turn:k.turn??null});
+  }
+  return {tabs,running,conversations};
+}
+
+function liveConversations() {
+  return conversationTree(spaces(),panes(),terminals()).conversations;
+}
+
+// The status block stays mounted even while the sidebar is hidden.
+export function watchInbox(view,cx) {
+  if(!checking() && !view.closed) syncInbox(view,cx,liveConversations());
 }
 
 function visit(item) {
@@ -120,7 +138,7 @@ function helperRow(view,item,t,colors,indent,buttonInset,actionWidth) {
     .child(programIcon(item.program,14,t.muted))
     .child(div().flex_1().min_w(0).truncate().child(item.title))
     .child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
-      .child(hover?frameAction(t,"close-"+item.terminal,"x","","关闭子对话 "+item.title,ask)
+      .child(hover?frameAction(t,"close-"+item.terminal,"stopHelper","","关闭子对话 "+item.title,ask)
         .size(24).hover(x=>x.bg(t.ansi1+"15").text_color(t.ansi1)):statusMark(t,item.status||"idle")));
 }
 
@@ -161,9 +179,9 @@ function activityList(t,items,colors) {
         .child(div().flex_none().font_medium().text_color(t[item.status]).child(label)));
   });
   return v_flex().px(5).min_h(0)
-    .child(h_flex().items_center().h(30).flex_none().px(8).gap(6).text_size(12)
+    .child(h_flex().items_center().h(34).flex_none().px(8).gap(6).text_size(12)
       .font_semibold().text_color(t.muted)
-      .child("进行中").child(String(items.length)))
+      .child(icon("activity",15)).child("进行中").child(div().flex_1()).child(String(items.length)))
     .child(v_flex().id("running-list").min_h(0).h(Math.min(3,rows.length)*56)
       .gap(4).overflow_y_scrollbar().children(rows));
 }
@@ -195,7 +213,7 @@ export function brand() {
     .when(!!lights,x=>x.child(glass(lights,padding,zoom,win.active,pref.dark)))
     .child(image("mods/studio/herdr.png").w(26).h(26).flex_none())
     .child(div().flex_1().truncate().font_semibold().text_size(15).text_color(t.foreground).child("Herdr"))
-    .child(frameAction(t,"toggle","panel-right","",hidden?"显示文件预览":"收起文件预览",
+    .child(frameAction(t,"toggle","togglePreview","",hidden?"显示文件预览":"收起文件预览",
       ()=>run("studio.preview")));
 }
 
@@ -204,7 +222,7 @@ export function terminalHeader() {
   const space=visibleSpaces(spaces(),panes()).find(x=>x.active);
   const tab=space?.tabs.find(x=>x.active);
   if(p?.mod==="studio-home" || space && !space.tabs.length) {
-    return header().child(icon(space?.machine?"globe":"folder",17,t.accent))
+    return header()
       .child(div().flex_1().truncate().font_semibold().child(space?.name||"工作区"));
   }
   const name=p?.program?.name||p?.app||"终端";
@@ -214,16 +232,17 @@ export function terminalHeader() {
     .child(div().flex_1().truncate().text_color(t.muted).child(titleOf(p,tab)))
     .when(!!state,x=>x.child(h_flex().flex_none().items_center().gap(5).text_size(12).text_color(t.muted)
       .child(div().size(6).rounded_full().bg(t[p.status]||t.dim)).child(state)))
-    .when(!!p,x=>x.child(action("split","columns","","向右拆分终端",
+    .when(!!p,x=>x.child(action("split","split","","向右拆分终端",
       ()=>run("pane.split",{direction:"right",pane:p.pane}))))
-    .when(!!tab,x=>x.child(action("options","more","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space??space?.id}))));
+    .when(!!tab,x=>x.child(action("options","options","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space??space?.id}))));
 }
 
 export function sidebar(view) {
   const pref=settings(),t=frameTheme(theme(),pref);
+  const compact=(view.sideWidth||218)<210 || (typeof window!=="undefined" && window.viewport_size().width/(pref.zoom||1)<1020);
   const all=panes(), list=[...pendingSpaces(),...visibleSpaces(spaces(),all)];
   const colors=sidebarColors(pref.dark,t);
-  const {tabs,running}=conversationTree(list,all,terminals());
+  const {tabs,running,conversations}=conversationTree(list,all,terminals());
   const current=focused()?.terminal;
   view.focusedHelper=current;
   const rows=[];
@@ -245,22 +264,21 @@ export function sidebar(view) {
         cx.notify();
       })
       .on_mouse_down("right",()=>s.pending?launchWorkspace(s):menu("space",{id:s.id}))
-      .child(frameAction(t,"fold"+s.id,folded?"chevron-right":"chevron-down","",folded?"展开对话":"收起对话",
+      .child(frameAction(t,"fold"+s.id,folded?"expand":"collapse","",folded?"展开对话":"收起对话",
         ()=>view.folded.set(s.id,!folded))
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink)))
-      .child(icon(s.machine?"globe":"folder",16,s.active?colors.marker:t.muted))
       // Herdr's default UI face renders both weights alike on macOS.
       .child(div().flex_1().min_w(0).truncate().font_family("Helvetica Neue").font_weight(s.active?700:400)
         .text_color(s.active?colors.marker:t.foreground).child(s.name))
       .child(div().w(countWidth).flex_none().text_center().text_size(12).text_color(t.muted)
         .child(folded || !s.tabs.length?String(s.tabs.length):""))
-      .child(frameAction(t,"new"+s.id,"plus","","在 "+s.name+" 新建对话或终端",()=>launchWorkspace(s))
+      .child(frameAction(t,"new"+s.id,"newSession","","在 "+s.name+" 新建对话或终端",()=>launchWorkspace(s))
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink))));
     if(folded) continue;
     if(!s.tabs.length) {
       group.child(h_flex().id("empty-"+s.id).h(31).pl(indent).gap(7).items_center().rounded(7)
         .cursor_pointer().text_size(12).text_color(t.muted).hover(x=>x.bg(colors.hover).text_color(t.accent))
-        .on_click(()=>launchWorkspace(s)).child(icon("message-square-plus",14)).child("新建对话或终端"));
+        .on_click(()=>launchWorkspace(s)).child(icon("newSession",14)).child("新建对话或终端"));
     }
     for(const tab of s.tabs) {
       const p=all.find(x=>x.tab===tab.id && x.focused)
@@ -288,13 +306,19 @@ export function sidebar(view) {
     }
   }
   return v_flex().size_full().text_size(13).text_color(t.foreground)
+    .id("studio-sidebar").on_size_change((size,cx)=>{
+      const width=size.width/(pref.zoom||1);
+      if(width!==view.sideWidth) {view.sideWidth=width;cx.notify();}
+    })
     .when(running.length>0,x=>x.child(activityList(t,running,colors)))
-    .child(h_flex().pl(13).pr(listInset+buttonInset).h(38).items_center()
+    .child(inboxList(view,t,colors,conversations,liveConversations,visit))
+    .child(h_flex().pl(13).pr(listInset+buttonInset).h(34).items_center().gap(6)
+      .child(icon("workspaces",15,t.muted))
       .child(div().flex_1().text_size(12).font_semibold().text_color(t.muted).child("工作区"))
-      .child(frameAction(t,"folder","plus","添加","选择文件夹作为新工作区",cx=>cx.spawn(()=>addWorkspace(view)))))
+      .child(frameAction(t,"folder","addWorkspace",compact?"":"添加","选择文件夹作为新工作区",cx=>cx.spawn(()=>addWorkspace(view)))))
     .child(v_flex().id("workspace-list").flex_1().min_h(0).overflow_y_scrollbar().px(listInset).children(rows))
     .child(h_flex().h(42).items_center().px(2)
-      .child(frameAction(t,"settings","sliders-horizontal","设置","打开 Herdr 设置",()=>run("app.settings")))
+      .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))
       .child(div().flex_1())
-      .child(frameAction(t,"help","circle-help","","快捷键与帮助",()=>run("app.help"))));
+      .child(frameAction(t,"help","help",compact?"":"帮助","快捷键与帮助",()=>run("app.help"))));
 }

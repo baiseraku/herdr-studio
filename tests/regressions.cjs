@@ -12,7 +12,7 @@ const cards=validCards([null,{}, {id:"codex",windows:[null]},{id:"deepseek",bala
   {id:"codex",windows:[{kind:"weekly",remainingPercent:42}]}]);
 assert.equal(cards.length,1);assert.match(summary(cards[0]),/42%/);detail(cards[0]);
 let released=0;
-const {prune}=api("sessions","prune");
+const {prune,hasDraft}=api("sessions","prune,hasDraft");
 const draft={mine:{draft:{}}};
 const pending={mine:{serial:5,listId:4,editor:{release(){released++}}}};
 const sessions=new Map([[1,draft],[2,pending]]);
@@ -24,7 +24,7 @@ let cwd="/a";
 const {Studio}=api("main","Studio",{
   View:class {},focused:()=>({terminal:"t1",tab:"tab"}),spaces:()=>[{id:"s",active:true}],
   panes:()=>[{cwd}],createPair:api("sources","createPair").createPair,discover(){},
-  prune,shared(){},recenter(){},ScrollHandle:{new(){return {}}}
+  prune,hasDraft,shared(){},recenter(){},ScrollHandle:{new(){return {}}}
 });
 const v=new Studio();
 v.filter={value:()=>""};v.watch=v.list=()=>{};

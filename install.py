@@ -85,8 +85,6 @@ def install(home=HOME, icon=ICON):
         json.loads((ROOT/path).read_text())
     if not shutil.which('swiftc') or not icon.is_file():
         raise SystemExit('需要 Xcode 命令行工具和 /Applications/Herdr.app')
-    if not (home/'mods/cockpit/icons').is_dir():
-        raise SystemExit('请先启动 Herdr 并安装 Cockpit 图标')
     files = popup_files(home)
     BUILD.mkdir(exist_ok=True)
     source = ROOT/'vendor/ferret'
@@ -121,6 +119,12 @@ def install(home=HOME, icon=ICON):
         temp_logo.unlink(missing_ok=True)
     module = Path('mods/studio')
     files.update(texture_files())
+    # Both sets are offline assets. Include their original license notices.
+    for folder in ('icons', 'formats'):
+        icon_dir = module/folder
+        files[icon_dir/'LICENSE'] = ROOT/icon_dir/'LICENSE'
+        for asset in (ROOT/icon_dir).glob('*.svg'):
+            files[icon_dir/asset.name] = asset
     files.update({p:ROOT/p for p in configs if p != Path('mods/studio-popup/mod.json')})
     files[Path('mods/studio-home/main.js')] = ROOT/'mods/studio-home/main.js'
     for path in (ROOT/module).iterdir():
@@ -149,6 +153,12 @@ def deploy(home, files, tools=()):
         if not source.is_file():
             raise FileNotFoundError(source)
         if relative.parent == module and relative.suffix == '.js':
+            if relative.name == 'formats.js':
+                for asset in re.findall(r'"[.\w-]+":\s*"([a-z0-9_-]+)"',source.read_text()):
+                    required.add(module/'formats'/(asset+'.svg'))
+            if relative.name == 'ui.js':
+                for glyph in re.findall(r'\b\w+:\s*"([a-z0-9-]+)"', source.read_text().split('export function icon')[0]):
+                    required.add(module/'icons'/(glyph+'.svg'))
             for name in re.findall(r'from ["\']\./([^"\']+)["\']', source.read_text()):
                 required.add(module/name)
     missing = required.difference(files)

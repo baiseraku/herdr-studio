@@ -59,6 +59,15 @@ const api=new Function(...Object.keys(bindings),src("review")+
   assert(!s.detail && !s.data);
   working=true;api.watchReview(view,cx);working=false;api.watchReview(view,cx);await flush();
   assert.equal(s.info.review.commits.length,31);
+  const jumps=[];
+  s.scroll={scroll_to_item:i=>jumps.push(i)};
+  s.limits={work:104,index:67,new:104,commit:160};
+  api.watchReview(view,cx);await flush();
+  assert.equal(s.limits.new,104);
+  s.resume=true;
+  api.watchReview(view,cx);await flush();
+  assert.deepEqual(s.limits,{});
+  assert.deepEqual(jumps,[0]);
   scope.key="other";api.watchReview(view,cx);assert.equal(s.expanded,null);await flush();
   assert.equal(s.error,null);
   console.log("Combined review, partial staging, history pagination, root commit and stale detail passed");

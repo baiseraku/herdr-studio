@@ -97,7 +97,7 @@ export function expandCommit(view,cx,sha) {
   s.expanded=s.expanded===sha?null:sha;
   s.files=null;
   s.commitWarnings=[];
-  s.limits.commit=60;
+  delete s.limits.commit;
   if(!s.expanded) return;
   fetchReview(view,cx,"commit",{sha},info=>{
     s.files=info.review.files;
@@ -142,6 +142,11 @@ export function watchReview(view,cx) {
   const working=!!scope && agents().some(a=>a.pane===scope.pane && a.status==="working");
   const changed=s.key!==key, switched=s.signal!==signal;
   const resume=s.resume;
+  // A page visit owns its extra rows. Background refreshes keep the user's place.
+  if(resume && Object.keys(s.limits||{}).length) {
+    s.limits={};
+    s.scroll?.scroll_to_item(0);
+  }
   const refresh=changed || switched || s.resume || (s.working && !working);
   if(changed) {
     back(s);

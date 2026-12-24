@@ -40,7 +40,7 @@ const load = (file, names, bindings = {}) => {
     beginEdit() {}, editable: () => false, sendSelection() {}, annotate() {}, localFile() {},
     div: () => el, h_flex: () => el, v_flex: () => el, Input: { new: () => el }, InputState: { new: () => el },
     theme: () => ({}), home: () => "/h", exec: async () => ({ code: 0 }), pickFiles: async () => [],
-    header: () => el, icon: () => el, fileGlyph: () => "file",
+    header: () => el, icon: () => el, fileIcon: () => el,
     action: (id, _i, _l, _t, fn) => { if (id === "raw") clickRaw = fn; return el; },
     nameOf: p => p, rich: /\.(md|html)$/i, html: () => false, live: () => false
   });

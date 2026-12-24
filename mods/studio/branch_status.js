@@ -22,7 +22,7 @@ export function gitScope() {
   const picks=shared(savedKey)||[];
   const choice=(picks.find(item=>item.location===key) ||
     picks.find(item=>item.location===location))?.name;
-  return {cwd,on,key,choice,pane:f?.pane,name:space.name,hint:pane?.branch};
+  return {cwd,on,key,choice,space:space.id,pane:f?.pane,name:space.name,hint:pane?.branch};
 }
 
 export function chooseRepo(scope,name) {
@@ -122,10 +122,10 @@ export function branchButton(view,button,t) {
         y:Math.max(4,anchor.y-(height+8)*zoom)}:"pointer";
       openOverlay({mod:"studio",kind:"popup",frame:"none",at,width,height,props:{part:"branches",key:live.key,head:repo?.head,commit:repo?.commit}});
     })
-    .child(icon(repo && !repo.branch?"git-commit":"git-branch",14,repo?t.accent:t.muted))
-    .child(div().min_w(0).max_w(narrow?55:128).truncate().text_color(t.foreground).child(name))
-    .child(div().flex_none().text_color(t.dim).child("｜"))
+    .child(icon(repo && !repo.branch?"commit":"branch",14,repo?t.accent:t.muted))
+    .when((view.barWidth||1320)>=700,x=>x
+      .child(div().min_w(0).max_w(narrow?55:128).truncate().text_color(t.foreground).child(name))
+      .child(div().flex_none().text_color(t.dim).child("｜")))
     .child(div().min_w(0).max_w(narrow?66:136).truncate().font_medium()
-      .text_color(repo?t.accent:t.muted).child(label))
-    .child(icon("chevron-up",12,t.muted));
+      .text_color(repo?t.accent:t.muted).child(label));
 }

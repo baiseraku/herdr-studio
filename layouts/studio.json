@@ -114,7 +114,7 @@
           },
           "radius": 16,
           "background": "surface",
-          "padding": 5
+          "padding": 0
         },
         {
           "id": "main",
@@ -191,7 +191,7 @@
           "min": 40,
           "radius": 16,
           "background": "surface",
-          "padding": 5
+          "padding": 0
         }
       ],
       "divider": {

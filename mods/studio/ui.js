@@ -2,8 +2,39 @@ import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme } from "herdr";
 
+// Lucide 1.96.0. Each role owns one unique shape across the Studio UI.
+export const glyphs={
+  activity:"activity", inbox:"inbox", workspaces:"layers",
+  addWorkspace:"folder-plus", newSession:"message-square-plus", removeWorkspace:"folder-minus",
+  accept:"mail-check", stopHelper:"circle-stop", shell:"terminal", wait:"loader-circle",
+  blocked:"triangle-alert", settings:"sliders-horizontal", help:"circle-help", split:"columns-2",
+  options:"ellipsis", togglePreview:"panel-right", expandPreview:"panel-right-open", showTerminal:"panel-left-open",
+
+  local:"hard-drive", remote:"cloud", changes:"git-compare", browse:"list",
+  parent:"arrow-up", root:"house", pickFile:"folder-open", importFile:"file-input",
+  upload:"upload", download:"download", search:"search", clear:"delete",
+  refresh:"refresh-cw", close:"x", back:"arrow-left", expand:"chevron-right",
+  collapse:"chevron-down", showMore:"chevrons-down", showLess:"chevrons-up", prevTab:"chevrons-left",
+  nextTab:"chevrons-right", prevPage:"square-chevron-left", nextPage:"square-chevron-right",
+
+  edit:"pencil", save:"save", annotate:"scan", send:"send",
+  render:"eye", source:"code", splitMarkdown:"square-split-vertical", runPage:"play",
+  staticPage:"circle-pause", browser:"external-link", quickLook:"scan-eye", zoomIn:"zoom-in",
+  zoomOut:"zoom-out", fit:"maximize", draft:"notebook-pen", cycleDraft:"repeat",
+  diff:"file-diff", error:"circle-x", loading:"clock", tunnel:"globe",
+  awake:"moon", quota:"rotate-cw",
+
+  repo:"folder-git", branch:"git-branch", newBranch:"git-branch-plus", commit:"git-commit-horizontal",
+  switchRepo:"chevrons-up-down", worktree:"git-fork", newTree:"folder-tree", clean:"circle-check",
+  dirty:"circle-alert",
+
+  directory:"folder",
+};
+
 export function icon(name,size=15,color) {
-  const el=svg("mods/cockpit/icons/"+name+".svg").size(size).flex_none();
+  const el=svg("mods/studio/icons/"+glyphs[name]+".svg").size(size).flex_none();
+  // A single arc stays readable even when the native spinner skips a frame.
+  if(name==="wait") el.spin(1000);
   return color ? el.text_color(color) : el;
 }
 
@@ -26,15 +57,4 @@ export function header() {
 
 export function stateLabel(state) {
   return {working:"运行中",blocked:"等待确认",done:"已完成",idle:"空闲"}[state]||"";
-}
-
-export function fileGlyph(path,dir) {
-  if(dir) return "folder";
-  const ext=path.split(".").pop().toLowerCase();
-  if(/^(png|gif|svg|jpe?g|webp|heic|heif|avif|icns|ico|bmp|tiff?)$/.test(ext)) return "image";
-  if(/^(xlsx?|csv|tsv|numbers)$/.test(ext)) return "table";
-  if(/^(md|markdown)$/.test(ext)) return "book";
-  if(/^(html?|xhtml)$/.test(ext)) return "globe";
-  if(/^(js|json|tsx?|jsx|py|swift|sh|r|rs|css|go|java|c|cpp|yaml|toml)$/.test(ext)) return "code";
-  return "file-text";
 }

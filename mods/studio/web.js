@@ -2,6 +2,8 @@ import { moving } from "./motion.js";
 import { appHome, exec, layout, settings, shared, readTextFile, writeTextFile, window as host } from "herdr";
 
 export const html=path=>/\.html?$/i.test(path||"");
+// The preview content owns its inset so the collapsed rail can fill the card.
+export const previewInset=5;
 export const live=s=>s && !s.diff && !s.draft && !s.on && (!s.remote || (s.snapshot && !s.error)) && !s.browse && !s.raw && s.interactive && html(s.path);
 
 export function slot(view,id,size=view.webSize) {
@@ -12,7 +14,7 @@ export function slot(view,id,size=view.webSize) {
   const preview=nodes.find(n=>n.id==="preview");
   const zoom=settings().zoom||1;
   const [top,left]=area?.padding||[0,0];
-  const inset=preview?.padding||0;
+  const inset=previewInset;
   // GPUI measurements, window bounds and CGWindow use window points.
   // Scale only the layout constants. The screenshot has its own pixel ratio.
   const side=sidebar?.hidden?0:(shared("studio.sideWidth")??sidebar?.size?.px*zoom)

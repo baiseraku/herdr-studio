@@ -8,8 +8,7 @@ import install
 Path('.cache').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     root=Path(tmp)
-    (root/'mods/cockpit/icons').mkdir(parents=True)
-    (root/'mods/menu').mkdir()
+    (root/'mods/menu').mkdir(parents=True)
     (root/'mods/menu/main.js').write_text('export default class Menu {}')
     (root/'layouts').mkdir()
     original=root/'layouts/main.json'
@@ -31,6 +30,10 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     assert (folder/'popup.js').read_bytes()==Path('mods/studio/popup.js').read_bytes()
     assert (folder/'main.js').is_file() and (folder/'mod.json').is_file()
     assert not (root/'mods/studio-new-menu').exists()
+    for group in ('icons','formats'):
+        for asset in (Path('mods/studio')/group).iterdir():
+            if asset.suffix=='.svg' or asset.name=='LICENSE':
+                assert (root/asset).read_bytes()==asset.read_bytes()
     for kind in ('paper','grain'):
         png=root/'backgrounds'/('studio-'+kind+'-v5.png')
         assert png.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')

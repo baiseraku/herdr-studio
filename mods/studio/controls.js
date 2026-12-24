@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, theme } from "herdr";
-import { action } from "./ui.js";
+import { action, icon } from "./ui.js";
 import { changeControl, lidActive, serviceState } from "./services.js";
 
 const line=()=>div().h(1).mx(8).my(5).flex_none().bg(theme().border);
@@ -10,9 +10,10 @@ const small=(text,color)=>div().text_size(12).text_color(color||theme().muted).m
 
 function heading(view,title,state,color) {
   return h_flex().h(33).pl(8).items_center().gap(8).flex_none()
+    .child(icon(view.panel==="remote"?"tunnel":"awake",17,theme().accent))
     .child(div().flex_1().text_size(15).font_semibold().child(title))
     .child(small(state,color))
-    .child(action("close-control","x","","关闭",()=>closeOverlay(view.overlay)));
+    .child(action("close-control","close","","关闭",()=>closeOverlay(view.overlay)));
 }
 
 function toggle(view,kind,title,description,on,disabled=false) {

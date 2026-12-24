@@ -46,7 +46,7 @@ export async function read(path,on,page,raw,diff,currentDeck) {
 export function display(d,width) {
   const t=theme();
   if(d.error || !d.data) return v_flex().flex_1().items_center().justify_center().gap(12).p(24).text_color(t.muted)
-    .child(icon(d.error?"circle-x":"clock",26,d.error?t.blocked:t.muted))
+    .child(icon(d.error?"error":"loading",26,d.error?t.blocked:t.muted))
     .child(div().font_medium().text_color(t.foreground).child(d.error?"预览不可用":presentation.test(d.path)?"正在生成幻灯片预览…":"正在读取文件…"))
     .when(!!d.error,x=>x.child(div().text_size(12).child(d.error.replace(/^Error: /,""))));
   if(d.diff) return diffView(d);

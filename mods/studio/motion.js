@@ -22,17 +22,30 @@ export function stopMotion(view) {
 const resize=(id,size)=>run("layout.resize",{id,...size});
 const show=(id,visible)=>run(visible?"layout.show":"layout.hide",{id});
 
-export function rail(terminal) {
-  const t=theme(),title=terminal?"终端":"预览";
-  return v_flex().id("open-"+(terminal?"terminal":"preview")).size_full()
-    .items_center().justify_center().gap(9).rounded(11).cursor_pointer()
-    .text_size(12).font_medium().text_color(t.muted)
-    .hover(x=>x.bg(t.hover).text_color(t.accent))
+export function rail(view,terminal) {
+  const t=theme(),title=terminal?"终端":"预览",card=terminal?"terminal":"preview";
+  const enabled=!moving && shared(key)?.active!==card;
+  const lit=enabled && view.railHover, dark=settings().dark;
+  const fade={duration:lit?165:140,easing:"ease-out"};
+  const strip=v_flex().relative().w(railWidth).h_full().flex_none().overflow_hidden()
+    .items_center().justify_center()
+    .child(div().id(card+"-highlight").absolute().inset_0().rounded(16).bg(t.accent)
+      .opacity(lit?(dark?0.12:0.09):0).transition("opacity",fade))
+    .child(icon(terminal?"showTerminal":"expandPreview",16,t.accent)
+      .id(card+"-glyph").opacity(lit?1:0.78).transition("opacity",fade));
+  return v_flex().id("open-"+card).size_full().items_center().justify_center().cursor_pointer()
     .tooltip("展开"+title).accessibility_label("展开"+title)
-    .on_click((_,cx)=>{cx.stop_propagation();run(terminal?"studio.open-terminal":"studio.open-preview");})
-    .child(icon(terminal?"terminal":"folder",16))
-    .children([...title].map(c=>div().child(c)))
-    .child(icon(terminal?"chevron-left":"chevron-right",14));
+    .on_hover((inside,cx)=>{
+      view.railHover=inside && enabled;
+      cx.notify();
+    })
+    .on_click((_,cx)=>{
+      cx.stop_propagation();
+      view.railHover=false;
+      cx.notify();
+      run("studio.open-"+card);
+    })
+    .child(strip);
 }
 
 function measure() {

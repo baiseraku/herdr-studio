@@ -116,16 +116,17 @@ export function transferBar(view) {
   const {paths,dir,remote}=drop;
   const one=paths.length===1;
   const label=(one?base(paths[0]):paths.length+" 个文件")+" → "+dir;
+  const compact=view.width<330;
   const cancel=()=>{if(view.drop===drop) view.drop=null;};
   return bar.py(6).gap(5)
     .child(div().id("transfer-target").text_color(t.muted).truncate().text_ellipsis_middle().child(label)
       .tooltip(paths.join("\n")+"\n目标目录 · "+dir+"\n同名文件不会覆盖"))
     .child(h_flex().items_center().gap(4)
-      .child(action("cancel-drop","","取消","取消传输",cancel))
+      .child(action("cancel-drop","close",compact?"":"取消","取消传输",cancel))
       .child(div().flex_1())
-      .when(one && !s.on && !paths[0].endsWith("/"),x=>x.child(action("open-drop","","仅打开","只在本地预览",cx=>{
+      .when(one && !s.on && !paths[0].endsWith("/"),x=>x.child(action("open-drop","render",compact?"":"仅打开","只在本地预览",cx=>{
         if(!valid(view,drop)) return;
         cancel();localFile(view,paths[0],cx);
       })))
-      .child(action("send-drop","",remote?"上传":"复制","同名文件不会覆盖",cx=>send(view,drop,cx),true)));
+      .child(action("send-drop",remote?"upload":"importFile",compact?"":remote?"上传":"复制",(remote?"上传":"复制")+" · 同名文件不会覆盖",cx=>send(view,drop,cx),true)));
 }

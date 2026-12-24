@@ -1,3 +1,5 @@
+import { initLaunch, launchMenu } from "./launch.js";
+import { openTrees } from "./tree_menu.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { closeOverlay, notify, theme } from "herdr";
@@ -61,7 +63,7 @@ function load(view,cx,choice) {
       view.busy=null;
       if(!view.closed) {
         cx.notify();
-        if(view.info?.repo) cx.timer.after(50,()=>{if(!view.closed && !view.picker && here(view)) view.search.focus();});
+        if(view.info?.repo) cx.timer.after(50,()=>{if(!view.closed && !view.flow && !view.picker && here(view)) view.search.focus();});
       }
     }
   });
@@ -111,9 +113,9 @@ function chooser(view) {
   const t=theme(),info=view.info,items=info.folders||[];
   const list=v_flex().id("git-folders").flex_1().min_h(0).overflow_y_scrollbar().gap(2);
   if(!items.length) return list.items_center().justify_center().gap(9)
-    .child(icon("folder-git",25,t.muted)).child("当前目录没有 Git 仓库")
+    .child(icon("repo",25,t.muted)).child("当前目录没有 Git 仓库")
     .child(subtitle("请在终端进入项目目录后重试"));
-  return list.children(items.map((name,i)=>rowButton("repo-"+i,"folder-git",name,
+  return list.children(items.map((name,i)=>rowButton("repo-"+i,"repo",name,
     name===info.choice?"已选择":"",name,cx=>load(view,cx,name),name===info.choice)));
 }
 
@@ -122,7 +124,7 @@ function branchRows(view) {
   const list=v_flex().id("git-rows-"+query).flex_1().min_h(0).overflow_y_scrollbar().gap(2);
   const rows=view.rows.filter(r=>matches(r.name,query));
   if(query && !view.rows.some(r=>!r.remote && r.name===query)) {
-    list.child(rowButton("git-create","plus","新建并切换到 "+query,"","从当前 HEAD 创建 "+query,
+    list.child(rowButton("git-create","newBranch","新建并切换到 "+query,"","从当前 HEAD 创建 "+query,
       cx=>change(view,{name:query,create:true},cx)));
   }
   for(const remote of [false,true]) {
@@ -134,14 +136,33 @@ function branchRows(view) {
       const disabled=unavailable(view,row);
       const note=disabled || (remote?"创建并跟踪":row.oid?.slice(0,7));
       const tip=[row.name,row.upstream,disabled || (remote?"创建并切换到 "+localName(row):"切换分支")].filter(Boolean).join(" · ");
-      list.child(rowButton("ref-"+row.ref,row.current?"check":remote?"globe":"git-branch",row.name,
+      list.child(rowButton("ref-"+row.ref,"branch",row.name,
         note,tip,disabled?null:cx=>change(view,row,cx),row.current));
     }
   }
   return list;
 }
 
+// The branch popup owns both steps. The ordinary + menu never creates a tree.
+function startTreeFlow(view,cx) {
+  if(!here(view) || view.busy || view.flow || view.mirror || !view.info?.repo) return;
+  const {scope,overlay}=view;
+  const flow=view.flow={
+    folder:view.info.repo.cwd,
+    valid:()=>here(view) && gitScope().choice===scope.choice,
+    back:()=>{
+      flow.closed=true;
+      flow.search?.release();
+      view.flow=null;
+      view.handle.focus();
+    }
+  };
+  initLaunch(flow,{space:scope.space,machine:scope.on,overlay},cx);
+  openTrees(flow,cx);
+}
+
 export function branchMenu(view) {
+  if(view.flow) return launchMenu(view.flow);
   const t=theme(),info=view.info,repo=info?.repo,scope=view.scope;
   const path=repo?.cwd||view.mirror?.root||scope?.cwd||"";
   const place=(view.mirror?"Ferret 远端":scope?.on||"本机")+" · "+path;
@@ -149,20 +170,20 @@ export function branchMenu(view) {
   const box=v_flex().w_full().h(branchHeight).p(10).gap(7).bg(t.popover).text_color(t.foreground).text_size(13)
     .id("branch-menu").track_focus(view.handle);
   box.child(h_flex().items_center().h(30).px(5).gap(8).flex_none()
-    .child(icon(view.picker?"folder-git":"git-branch",17,t.accent))
+    .child(icon(view.picker?"repo":"branch",17,t.accent))
     .child(div().flex_1().font_semibold().text_size(15).child(view.picker?"选择仓库":view.mirror?"远端 Git 分支":"Git 分支"))
     .when(!!repo && !view.picker,x=>x.child(div().max_w(144).truncate().text_color(t.accent).child(repo.label)))
-    .when(!view.busy && here(view),x=>x.child(action("refresh-git","refresh-cw","","刷新分支列表",cx=>{
+    .when(!view.busy && here(view),x=>x.child(action("refresh-git","refresh","","刷新分支列表",cx=>{
       refreshGit();
       load(view,cx,view.picker?null:scope.choice);
     })))
-    .child(action("close-git","x","","关闭",()=>closeOverlay(view.overlay))));
+    .child(action("close-git","close","","关闭",()=>closeOverlay(view.overlay))));
   box.child(h_flex().h(21).px(6).flex_none().items_center().gap(6)
     .child(div().flex_1().min_w(0).truncate().text_ellipsis_start().tooltip(place).text_size(12).text_color(t.muted).child(place))
-    .when(!!info?.folders?.length && !view.picker,x=>x.child(action("git-repos","chevrons-up-down","换仓库","选择其他仓库",
+    .when(!!info?.folders?.length && !view.picker,x=>x.child(action("git-repos","switchRepo","换仓库","选择其他仓库",
       ()=>{view.picker=true;view.warning=null;}))));
   if(view.busy) return box.child(line()).child(h_flex().flex_1().items_center().justify_center().gap(8)
-    .child(icon("loader",16,t.accent).spin(900)).child(subtitle(view.busy)));
+    .child(icon("wait",16,t.accent)).child(subtitle(view.busy)));
   if(warning) {
     const [title,...paths]=warning.split("\n");
     box.child(v_flex().id("git-warning").max_h(104).flex_none().overflow_y_scrollbar()
@@ -179,7 +200,10 @@ export function branchMenu(view) {
     .bg(t.chrome).child(icon("search",15,t.muted))
     .child(Input.new(view.search).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground)))
     .child(branchRows(view)).child(line())
-    .when(!warning,x=>x.child(h_flex().h(24).flex_none().px(8).gap(8).items_center()
-      .child(icon(view.dirty===false?"circle-check":"triangle-alert",14,view.dirty===false?t.done:t.blocked))
-      .child(subtitle(hint))));
+    .when(!warning,x=>x.child(h_flex().h(28).flex_none().px(8).gap(8).items_center()
+      .child(icon(view.dirty===false?"clean":"dirty",14,view.dirty===false?t.done:t.blocked))
+      .child(subtitle(hint))
+      .child(div().flex_1())
+      .when(!view.mirror,x=>x.child(action("git-worktrees","worktree","工作树",
+        "在独立工作树中启动对话或终端",cx=>startTreeFlow(view,cx))))));
 }

@@ -1,3 +1,4 @@
+import { states, releaseState } from "./sessions.js";
 import { request } from "./transport.js";
 import { exec, readTextFile, writeTextFile, layout, window as host } from "herdr";
 
@@ -12,14 +13,9 @@ export function discover(view,pair,cx) {
       if(pair.retired || view.closed) return;
       s.detectError=null;
       if(!info.id && !s.mirror) return;
-      if(pair.remote?.draft || s.mirror?.binding===info.binding) return;
+      if(s.mirror?.binding===info.binding || states(pair.remote).some(d=>d.draft || d.transfer)) return;
       if(pair.remote) {
-        const old=pair.remote;
-        old.retired=true;
-        old.serial=(old.serial||0)+1;
-        old.listId=(old.listId||0)+1;
-        old.editor?.release();
-        old.scroll?.release();
+        for(const state of states(pair.remote)) releaseState(state);
         pair.remote=null;
         s.mirror=null;
         if(pair.active==="remote") {
@@ -31,7 +27,7 @@ export function discover(view,pair,cx) {
       s.mirror=info;
       pair.remote={root:info.root,dir:info.dir,localRoot:s.localRoot,on:null,mirror:info,
         remote:true,recent:[],browse:true};
-      if(pair.auto && pair.active==="mine" && !s.path && s.dir===s.localRoot) {
+      if(pair.auto && pair.active==="mine" && !s.tabs?.length && s.dir===s.localRoot) {
         if(view.pair===pair) view.showTab("remote",cx);
         else pair.active="remote";
       }

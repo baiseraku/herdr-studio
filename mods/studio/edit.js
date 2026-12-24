@@ -179,23 +179,24 @@ function compare(d) {
 }
 
 export function editPanel(view) {
-  const s=view.s,d=s.draft,t=theme(),wide=view.width>370;
+  const s=view.s,d=s.draft,t=theme(),wide=view.width>=440;
   refreshDirty(d);
   const state=d.saving?"保存中":d.dirty?"未保存":d.saved?"已保存":"编辑中";
   const buttons=header()
     .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(s.path).child(nameOf(s.path)))
     .when(d.dirty,x=>x.child(div().size(6).rounded_full().bg(t.blocked)))
-    .when(markdown(s.path),x=>x.child(action("split-md","eye",wide?"预览":"","实时预览 Markdown",cx=>toggleSplit(d,cx),d.split)))
+    .when(markdown(s.path),x=>x.child(action("split-md","splitMarkdown",wide?"预览":"","实时预览 Markdown",cx=>toggleSplit(d,cx),d.split)))
     .when(!view.recovered,x=>x.child(action("send-text","send",wide?"发送选区":"","将选区和行号粘贴到 Agent 输入框",cx=>sendSelection(view,d.code,cx))))
-    .when(!d.conflict,x=>x.child(action("save-text","",s.remote && wide?"保存到远端":"保存","保存 ⌘S",cx=>save(s,cx),d.dirty)));
+    .when(!d.conflict,x=>x.child(action("save-text","save",wide?(s.remote?"保存到远端":"保存"):"",s.remote?"保存到远端 ⌘S":"保存 ⌘S",cx=>save(s,cx),d.dirty)));
   const box=v_flex().flex_1().min_h(0).child(buttons);
   if(d.confirm) {
-    const discard=d.confirm==="discard", overwrite=d.confirm==="overwrite";
+    const discard=d.confirm==="discard", overwrite=d.confirm==="overwrite", close=d.confirm==="close";
     box.child(h_flex().h(38).flex_none().items_center().px(8)
-      .child(div().flex_1().truncate().text_color(t.blocked).child(overwrite?(s.remote?"覆盖远端文件？":"覆盖磁盘版本？"):"放弃未保存修改？"))
+      .child(div().flex_1().truncate().text_color(t.blocked).child(overwrite?(s.remote?"覆盖远端文件？":"覆盖磁盘版本？"):close?"放弃未保存修改并关闭标签？":"放弃未保存修改？"))
       .child(action("no","","取消","返回编辑",()=>d.confirm=null))
       .child(action("yes","",overwrite?"覆盖":"放弃","确认操作",cx=>{
-        if(discard) finish(view,cx);
+        if(close) view.discardTab(cx);
+        else if(discard) finish(view,cx);
         else if(overwrite) save(s,cx,true);
         else if(d.conflict?.text!=null) {
           const text=d.conflict.text;

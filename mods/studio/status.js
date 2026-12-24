@@ -112,7 +112,7 @@ function control(view,t,mod,label,state,color,tip) {
   const isAwake=mod==="task-awake",height=isAwake?258:170;
   view.anchors??={};
   return statusItem(mod).px(8).rounded(5)
-    .cursor_pointer().hover(x=>x.bg(t.hover)).tooltip(tip)
+    .cursor_pointer().hover(x=>x.bg(t.hover)).tooltip(tip).accessibility_label(label+" · "+state)
     .on_mouse_down("left",e=>{view.anchors[mod]=e.bounds;})
     .on_click(()=>{
       const zoom=settings().zoom||1;
@@ -121,9 +121,9 @@ function control(view,t,mod,label,state,color,tip) {
       openOverlay({mod:"studio",kind:"popup",frame:"none",at,width:344,height,
         props:{part:"controls",panel:isAwake?"awake":"remote"}});
     })
-    .child(icon(mod==="task-awake"?"moon":"globe",14,color))
-    .child(div().child(label))
-    .child(div().font_medium().text_color(color===t.dim?t.muted:color).child(state));
+    .child(icon(isAwake?"awake":"tunnel",14,color===t.dim?t.muted:color))
+    .when((view.barWidth||1320)>=1050,x=>x.child(div().child(label)))
+    .when((view.barWidth||1320)>=780,x=>x.child(div().font_medium().text_color(color===t.dim?t.muted:color).child(state)));
 }
 
 export function status(view) {
@@ -156,7 +156,8 @@ export function status(view) {
     .child(h_flex().id("quota-strip").h(26).flex_1().min_w(0).items_center().overflow_x_scroll().gap(small?14:20)
       .child(statusItem("quota-refresh").rounded(5).px(6).hover(x=>x.bg(t.hover)).text_color(color)
         .cursor_pointer().tooltip(tip).accessibility_label("刷新额度 · "+note)
-        .on_click((_,cx)=>refresh(view,cx)).child(icon("refresh-cw",14)).child(div().child("刷新")))
+        .on_click((_,cx)=>refresh(view,cx)).child(icon("quota",14))
+        .when((view.barWidth||1320)>=1050,x=>x.child(div().child("刷新"))))
       .children(providers.map(id=>cards.find(c=>c.id===id)).filter(Boolean).map(c=>
         statusItem("quota-"+c.id).tooltip(detail(c))
           .child(div().font_semibold().child((small && c.id==="agy"?"AGY":names[c.id])+(stale<cards.length && !fresh(c)?"*":"")))

@@ -7,7 +7,8 @@ import { initControls } from "./services.js";
 import { remoteFile, saveAs, stageDrop, transferBar } from "./transfer.js";
 import { watchCard } from "./focus.js";
 import { initLaunch, launchMenu } from "./launch.js";
-import { retire, prune, draftBar } from "./sessions.js";
+import { closeDocument, documentStrip, openDocuments, stripHeight } from "./documents.js";
+import { hasDraft, retire, prune, draftBar } from "./sessions.js";
 import { beginEdit, editable, editKey, editPanel, checkDisk } from "./edit.js";
 import { createPair, sources, tabHeight } from "./sources.js";
 import { changes } from "./changes.js";
@@ -20,8 +21,8 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, focused, panes, home, theme, settings, exec, watchFolder, shared, setShared, checking, run, notify, layout, window as host } from "herdr";
 import { files, initFilter, toolbar } from "./files.js";
 import { action } from "./ui.js";
-import { sidebar, brand, terminalHeader } from "./side.js";
-import { html, live, syncWeb } from "./web.js";
+import { sidebar, brand, terminalHeader, watchInbox } from "./side.js";
+import { live, syncWeb, previewInset } from "./web.js";
 import { props } from "herdr";
 import { prepareEditor, previewText, read, display, rich, presentation } from "./preview.js";
 
@@ -43,13 +44,15 @@ export default class Studio extends View {
     this.drop=null;
     const pair=this.pair;
     if(!pair[key]) return;
-    if(this.s) {
+    if(this.s && pair[pair.active]) {
       this.s.drag=null;
-      this.s.query=this.filter.value();
+      if(this.s.draft) this.s.draft.confirm=null;
+      this.pair[this.pair.active].query=this.filter.value();
     }
     pair.active=key;
-    const s=this.s=pair[key];
-    if(this.filter.value()!==(s.query||"")) this.filter.set_value(s.query||"");
+    const s=this.s=pair[key].current||pair[key];
+    const query=pair[key].query||"";
+    if(this.filter.value()!==query) this.filter.set_value(query);
     if(s.changes) {
       if(!s.scroll) s.scroll=ScrollHandle.new();
       s.resume=true;
@@ -73,15 +76,16 @@ export default class Studio extends View {
     const root=pane?.cwd || f?.cwd || (space && workspaceFolder(space,all));
     const on=space?.machine||null;
     const session=JSON.stringify([space?.id,f?.tab,f?.terminal,on]);
-    const pinned=[...this.sessions.entries()].find(([,p])=>p.session===session &&
-      (p.mine.draft || p.remote?.draft));
+    const pinned=[...this.sessions.entries()].find(([,p])=>p.session===session && hasDraft(p));
     const key=pinned?.[0]||JSON.stringify([session,root]);
     if(this.key!==key) {
       this.recovery=null;
+      this.drop=null;
       if(this.pair) {
         this.s.drag=null;
+        if(this.s.draft) this.s.draft.confirm=null;
         this.pair.slide=null;
-        this.s.query=this.filter.value();
+        this.pair[this.pair.active].query=this.filter.value();
       }
       this.key=key;
       let pair=this.sessions.get(key);
@@ -93,11 +97,11 @@ export default class Studio extends View {
       }
       else if(pair.mine.detectError) discover(this,pair,cx);
       this.pair=pair;
-      this.s=pair[pair.active];
-      if(this.filter.value()!==(this.s.query||"")) {
+      this.s=pair[pair.active].current||pair[pair.active];
+      if(this.filter.value()!==(pair[pair.active].query||"")) {
         cx.spawn(async cx=>{
           await cx.sleep(1);
-          if(pair===this.pair) this.filter.set_value(this.s.query||"");
+          if(pair===this.pair) this.filter.set_value(pair[pair.active].query||"");
         });
       }
       prune(this);
@@ -152,25 +156,10 @@ export default class Studio extends View {
     });
   }
   open(path,cx,manual=true) {
-    this.drop=null;
-    if(manual) this.pair.auto=false;
-    const s=this.s;
-    if(s.draft) {
-      notify({title:"请先完成当前文件的编辑",level:"warning"});
-      return;
-    }
-    recenter(s);
-    s.recent=[path,...s.recent.filter(x=>x!==path)].slice(0,8);
-    if(s.path!==path) {
-      s.editor?.release();
-      s.scroll?.release();
-      Object.assign(s,{path,snapshot:null,scroll:ScrollHandle.new(),diff:false,error:null,updated:null,editor:null,data:null,raw:false,page:1,zoom:1});
-    }
-    s.interactive=manual && !s.remote && !s.on && html(path);
-    if(s.interactive && !s.diff) s.raw=false;
-    s.browse=false;
-    this.watch(cx);
-    this.load(cx,"select");
+    openDocuments(this,Array.isArray(path)?path:[path],cx,manual);
+  }
+  discardTab(cx) {
+    closeDocument(this,this.pair[this.pair.active],this.s,cx,true);
   }
   load(cx,mode="render") {
     const s=this.s;
@@ -275,6 +264,10 @@ export default class Studio extends View {
     this.lidWatchTimer?.cancel();
     this.filter?.release();
     this.search?.release();
+    if(this.flow) {
+      this.flow.closed=true;
+      this.flow.search?.release();
+    }
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
     this.sessions.clear();
@@ -293,12 +286,13 @@ export default class Studio extends View {
     if(props()?.part==="branches") return popupFrame(branchMenu(this));
     if(props()?.part==="controls") return popupFrame(controls(this));
     if(props()?.part==="launch") return popupFrame(launchMenu(this));
-    if(props()?.part==="terminal-rail") return rail(true);
+    if(props()?.part==="terminal-rail") return rail(this,true);
     if(props()?.part==="terminal-title") {
       return watchCard(this,terminalHeader().id("studio-terminal-header"),cx);
     }
     if(props()?.part==="status") {
       watchSpaces(this,cx);
+      watchInbox(this,cx);
       watchGit(this,cx);
       return div().relative().size_full().child(transition(this,cx)).child(status(this));
     }
@@ -309,30 +303,37 @@ export default class Studio extends View {
     if(props()?.part==="sessions") return sidebar(this);
     if(checking()) return div();
     this.select(cx);
-    const bar=draftBar(this);
-    this.extraTop=bar?32:0;
+    const bar=draftBar(this,checkDisk);
+    const documents=documentStrip(this);
+    this.extraTop=(bar?32:0)+(documents?stripHeight:0);
     syncWeb(this,cx);
     const t=theme(),s=this.s;
     const body=v_flex().id("studio").size_full().min_h(0).overflow_hidden().text_size(13).text_color(t.foreground)
-      .on_size_change((size,cx)=>{this.width=size.width/(settings().zoom||1);cx.notify();});
+      .on_size_change((size,cx)=>{
+        this.width=size.width/(settings().zoom||1)-2*previewInset;
+        cx.notify();
+      });
 
+    if(this.width<210 && shared("studio.compact")?.active) return body.child(rail(this,false));
+    body.p(previewInset);
     if(this.width<210) {
-      if(shared("studio.compact")?.active) return body.child(rail(false));
       return body.items_center().justify_center().when(!moving,x=>x.child(
-        action("expand-preview","chevrons-left-right",this.width>108?"展开预览":"","恢复预览宽度",
+        action("expand-preview","expandPreview",this.width>108?"展开预览":"","恢复预览宽度",
           ()=>run("layout.resize",{id:"preview",weight:10}))));
     }
     if(this.recovery?.draft && this.recovery!==s) {
       const recovered={s:this.recovery,width:this.width,recovered:true,
         load:()=>{this.recovery=null;this.key=null;}};
       return body.track_focus(this.editFocus).on_key_down((e,cx)=>editKey(recovered,e,cx))
-        .child(action("back-draft","chevron-left","返回当前对话",recovered.s.path,()=>this.recovery=null))
+        .child(action("back-draft","back",this.width<320?"":"返回当前对话","返回当前对话 · "+recovered.s.path,()=>this.recovery=null))
         .child(editPanel(recovered));
     }
     body.child(sources(this)).track_focus(this.editFocus).on_key_down((e,cx)=>editKey(this,e,cx));
     if(bar) body.child(bar);
+    if(documents) body.child(documents);
     if(s.draft) return body.child(editPanel(this));
     if(s.changes) return body.child(changes(this,cx));
+    const showLabels=this.width>=(s.data?.count>1?560:420);
     return body
       .on_drop((e,cx)=>{if(this.s===s) stageDrop(this,e.paths,cx);})
       .when(!s.browse,x=>x.child(toolbar(this)))
@@ -346,25 +347,25 @@ export default class Studio extends View {
             this.bodySize={width:size.width,height:size.height,top:46+tabHeight};
             cx.notify();
           }).child(display(s,this.width)))
-      .child(transferBar(this) || h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(12).gap(6).items_center()
+      .child(transferBar(this) || h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(this.width<340?4:12).gap(this.width<340?2:6).items_center().id("preview-tools").overflow_x_scroll()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.browse?
           (s.remote?(s.listing?"正在连接远程目录…":(s.mirror.writable?"可拖入上传 · ":"远程只读 · ")+s.mirror.name):s.on?"可拖入上传":s.detectError?"镜像识别失败，点刷新重试":"可拖入文件"):
           (s.data?.file && !s.error ? (s.remote?"远程 · ":"")+"双击居中" : (s.remote?(s.loading?"正在读取远程文件":editable(s)?"远程":"远程只读"):live(s)?"网页实时预览":"自动刷新")+" · "+(s.updated||"读取中")+(s.data?.cut?" · 已截断":""))))
-        .when(remoteFile(s) && !s.browse,x=>x.child(action("download","arrow-down",
-          this.width<(s.data?.count>1?520:420)?"":"另存到本地","另存到本地",cx=>saveAs(this,s.path,cx))))
+        .when(remoteFile(s) && !s.browse,x=>x.child(action("download","download",
+          showLabels?"另存到本地":"","另存到本地",cx=>saveAs(this,s.path,cx))))
         .when(!s.remote && !s.browse && (s.diff || live(s) || s.data?.text!==undefined || (s.data?.rows && /\.(csv|tsv)$/i.test(s.path)) || s.error),x=>x
-          .child(action("diff","file-diff",this.width<350?"":s.diff?"返回":"差异","与 Git HEAD 比较",cx=>{
+          .child(action("diff",s.diff?"back":"diff",showLabels?(s.diff?"返回":"差异"):"",s.diff?"返回预览":"与 Git HEAD 比较",cx=>{
             s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;s.error=null;this.load(cx);
           },s.diff)))
         .when(!s.browse && !s.error && s.data?.count>1,x=>x
-          .child(action("prev","chevron-left","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx,"page");}))
-          .child(div().child(s.page+" / "+s.data.count))
-          .child(action("next","chevron-right","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx,"page");})))
+          .child(action("prev","prevPage","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx,"page");}))
+          .child(div().flex_none().text_size(12).child(s.page+" / "+s.data.count))
+          .child(action("next","nextPage","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx,"page");})))
         .when(!s.browse && !s.error && !!s.data?.file,x=>x
-          .child(action("minus","","−","缩小",()=>zoomTo(s,s.zoom-.25)))
-          .child(action("scale","",Math.round(s.zoom*100)+"%","恢复居中并适应窗口",()=>recenter(s)))
-          .child(action("plus","plus","","放大",()=>zoomTo(s,s.zoom+.25))))
-        .child(action("refresh","refresh-cw",this.width<(s.data?.count>1 && remoteFile(s)?480:380)?"":"刷新","重新读取",cx=>{
+          .child(action("minus","zoomOut","","缩小",()=>zoomTo(s,s.zoom-.25)))
+          .child(action("scale","fit",this.width>=340?Math.round(s.zoom*100)+"%":"","适应窗口 · 当前 "+Math.round(s.zoom*100)+"%",()=>recenter(s)))
+          .child(action("plus","zoomIn","","放大",()=>zoomTo(s,s.zoom+.25))))
+        .child(action("refresh","refresh",showLabels?"刷新":"","重新读取",cx=>{
           if(!this.pair.remote || s.error || s.listError) discover(this,this.pair,cx);
           if(s.browse) this.list(cx);
           else this.load(cx,"refresh");
