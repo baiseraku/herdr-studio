@@ -73,8 +73,11 @@ def enable_keep(address, *, attempts=5, delay=0.5, stop=None):
                 time.sleep(wait_s)
             else:
                 deadline = time.monotonic() + wait_s
-                while time.monotonic() < deadline:
+                while True:
                     if stop():
                         return False
-                    time.sleep(min(0.05, deadline - time.monotonic()))
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(0.05, remaining))
     return False

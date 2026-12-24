@@ -34,6 +34,8 @@ class ManagedLauncher:
         self.entry = Path(__file__).resolve().with_name("agent_launcher.py")
         self.reported_resume = None
         self._reg_mtime = None
+        self._pending_reg_mtime = None
+        self._resume_failures = 0
         self._next_resume_check = 0.0
         self.home = store.codex_home_path().resolve() if agent == "codex" else None
         self.binary = (
@@ -331,16 +333,23 @@ class ManagedLauncher:
                 mtime = store.registry_path().stat().st_mtime_ns
                 if mtime == self._reg_mtime:
                     return
+                if mtime != self._pending_reg_mtime:
+                    self._pending_reg_mtime = mtime
+                    self._resume_failures = 0
                 row = store.lookup_instance(self.instance)
                 sid = row.get("sessionId")
                 if not sid or self._emit_resume_for(row, sid):
                     self._reg_mtime = mtime
+                    self._pending_reg_mtime = None
+                    self._resume_failures = 0
                 else:
-                    self._next_resume_check = now + 2.0
+                    self._resume_failures += 1
+                    self._next_resume_check = now + min(60.0, 2.0 * (2 ** min(self._resume_failures - 1, 5)))
         except (OSError, ValueError, TypeError, sqlite3.Error,
                 subprocess.SubprocessError, store.StoreError):
             if self.agent != "agy":
-                self._next_resume_check = now + 2.0
+                self._resume_failures += 1
+                self._next_resume_check = now + min(60.0, 2.0 * (2 ** min(self._resume_failures - 1, 5)))
 
     def run(self, args):
         for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

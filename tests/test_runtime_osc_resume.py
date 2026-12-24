@@ -16,7 +16,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mods/studio"))
-from runtime import osc_resume, store
+from runtime import helper_options, launcher, osc_resume, store
 
 REAL_CORE = (Path.home() / ".local/share/herdr-core/current/Contents/MacOS/herdr-core").resolve()
 CORE_BIN = REAL_CORE if REAL_CORE.is_file() else Path.home() / ".local/bin/herdr-core"
@@ -91,6 +91,41 @@ class OscResumeUnitTests(unittest.TestCase):
         with patch.object(osc_resume.store, "rpc") as rpc:
             self.assertFalse(osc_resume.enable_keep("t1", attempts=3, delay=0.0, stop=lambda: True))
             rpc.assert_not_called()
+
+    def test_recover_template_options_handles_malformed_rpc(self):
+        for payload in (None, ["bad"], {"address": "t1", "template": None, "labels": ["bad"]}):
+            with patch.object(store, "hc_get", return_value=payload):
+                self.assertIsNone(helper_options.recover_template_options("codex", "t1", retries=1))
+
+    def test_enable_keep_sleep_never_negative(self):
+        sleeps = []
+        with patch.object(osc_resume.store, "rpc", side_effect=OSError("busy")), \
+             patch.object(osc_resume.time, "monotonic", side_effect=[10.0, 10.06]), \
+             patch.object(osc_resume.time, "sleep", side_effect=sleeps.append):
+            self.assertFalse(osc_resume.enable_keep("t1", attempts=2, delay=0.05, stop=lambda: False))
+        self.assertTrue(all(s >= 0 for s in sleeps))
+
+    def test_sync_osc_resume_backoff_and_reset(self):
+        inst = launcher.ManagedLauncher("mcode")
+        inst.osc_token = "tok"
+        inst.args = ["--model", "mm"]
+        inst.child = type("FakeChild", (), {"pid": 123, "poll": lambda self: None})()
+        sid = "mvs_" + uuid.uuid4().hex
+        mtimes = [100]
+        fake_path = type("FakePath", (), {"stat": lambda self: type("St", (), {"st_mtime_ns": mtimes[0]})()})()
+        clock = [0.0]
+        with patch.object(launcher.store, "registry_path", return_value=fake_path), \
+             patch.object(launcher.store, "lookup_instance", return_value={"agent": "mcode", "cwd": "/w", "sessionId": sid}), \
+             patch.object(launcher.history, "saved", return_value=False), \
+             patch.object(launcher.time, "monotonic", side_effect=lambda: clock[0]):
+            expected = [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
+            for delay in expected:
+                inst._sync_osc_resume()
+                self.assertEqual(inst._next_resume_check - clock[0], delay)
+                clock[0] = inst._next_resume_check
+            mtimes[0] = 200
+            inst._sync_osc_resume()
+            self.assertEqual(inst._next_resume_check - clock[0], 2.0)
 
 
 @unittest.skipUnless(CORE_BIN.is_file(), "herdr-core not installed")

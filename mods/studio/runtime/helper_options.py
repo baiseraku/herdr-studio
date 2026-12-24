@@ -51,9 +51,10 @@ def template_options(agent, address):
     if not address:
         raise ValueError("缺少 Herdr 终端地址")
     row = store.hc_get(address)
-    if row.get("address") != address or row.get("template") != agent:
+    if not isinstance(row, dict) or row.get("address") != address or row.get("template") != agent:
         raise ValueError("Herdr 模板与终端不匹配")
-    return _options_from_labels(agent, row.get("labels") or {})
+    labels = row.get("labels")
+    return _options_from_labels(agent, labels if isinstance(labels, dict) else {})
 
 
 def recover_template_options(agent, address, *, retries=1, delay=0.2):
@@ -64,16 +65,19 @@ def recover_template_options(agent, address, *, retries=1, delay=0.2):
     for attempt in range(total):
         try:
             row = store.hc_get(address)
-            if row.get("address") != address or row.get("template") not in (None, agent):
+            if not isinstance(row, dict) or row.get("address") != address or row.get("template") not in (None, agent):
                 return None
-            settings = _options_from_labels(agent, row.get("labels") or {})
+            labels = row.get("labels")
+            if labels is not None and not isinstance(labels, dict):
+                return None
+            settings = _options_from_labels(agent, labels or {})
             return settings if (settings or row.get("template") == agent) else None
-        except (ValueError, store.StoreError):
-            return None
         except OSError:
             if attempt + 1 >= total:
                 return None
             time.sleep(delay)
+        except Exception:
+            return None
     return None
 
 
