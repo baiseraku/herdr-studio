@@ -1,0 +1,180 @@
+import { agents, checking, focused, hc, layout, notify, panes, settings, shared, setShared, spaces, terminals, window as host } from "herdr";
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { icon } from "./ui.js";
+
+// The title and sidebar are different mod instances. Only a short-lived
+// gesture ID and the release coordinates cross that boundary, never task text.
+const gestureKey="studio.todoGesture";
+const available=state=>state==="idle" || state==="done";
+const warnTodo=title=>notify({title,level:"warning"});
+const activeTab=()=>spaces().find(s=>s.active)?.tabs.find(t=>t.active)?.id;
+
+// One snapshot per gesture, even with many workspaces. No host calls on
+// subsequent pointer moves. Verify against fresh snapshots before delivery.
+function todoTargets() {
+  const core=new Map(terminals().map(t=>[t.address,t]));
+  const reports=new Map(agents().map(a=>[a.address,a]));
+  const tabs=new Map();
+  for(const p of panes()) {
+    if(!p.terminal) continue;
+    const id=p.terminal,k=core.get(id),a=reports.get(id);
+    const name=p.name || a?.tab_name || p.title || id;
+    if(!tabs.has(p.tab)) tabs.set(p.tab,[]);
+    tabs.get(p.tab).push({id,tab:p.tab,pane:p.pane,created:k?.created_ms,app:a?.app,name,
+      shell:!!p.program?.shell,live:k?.state==="live" && !!k.reported,
+      ready:available(p.status) && available(a?.status) && available(k?.status)});
+  }
+  return tabs;
+}
+const targets=tab=>todoTargets().get(tab)||[];
+
+function verifyTodo(target) {
+  const {id,created,tab,app,pane}=target;
+  const current=targets(tab).find(p=>p.id===id && p.pane===pane);
+  const sleep=shared("studio.agentSleep")?.[id];
+  const op=shared("studio.sleepOperation");
+  if((sleep?.created===created && sleep?.sleeping) ||
+    (op?.key===id+"@"+created && op.until>Date.now())) return "请先打开这个对话，等它唤醒后再拖入";
+  if(!current || !created || current.created!==created || current.app!==app) return "对话已变化，请重新拖入";
+  if(current.shell || !app || !current.live || id.startsWith("-")) return "只能投递到在线 Agent 对话";
+  if(!current.ready) return "对话正在工作或等待确认，请稍后再试";
+  return null;
+}
+
+// Re-read the core after dropping. Pass text as a literal argument, including
+// multiline prompts and leading dashes. Never type keys into a focused shell.
+export async function deliverTodo(target,text,valid) {
+  const refused=verifyTodo(target);
+  if(refused) throw Error(refused);
+  const res=await hc(["--json","get",target.id]);
+  const k=res.code===0?JSON.parse(res.stdout):null;
+  if(!valid() || verifyTodo(target) || !k || k.address!==target.id || k.created_ms!==target.created ||
+    !k.reported || k.state!=="live" || k.status?.app!==target.app || !available(k.status.state) ||
+    !k.foreground?.pid || /^(?:zsh|sh|bash|fish|login|ssh)$/i.test(k.foreground.name))
+    throw Error("对话状态已变化，未发送");
+  // Core accepts --if idle but has no --if done. Never force past a draft
+  // or a confirmation prompt, and never retry an ambiguous acknowledgement.
+  const guard=k.status.state==="idle"?["--if","idle"]:[];
+  const receipt=await hc(["--json","send",...guard,"--",target.id,text]);
+  if(receipt.code!==0) throw Error("投递未确认，请检查对话和输入栏后再试");
+  if(JSON.parse(receipt.stdout)?.turn==null) throw Error("未收到回执，请先核对对话");
+}
+
+function routeTodo(view,drag,tab,cx,body=false) {
+  const list=drag.tabs.get(tab)||[];
+  if(body && (activeTab()!==tab || focused()?.shown)) return warnTodo("对话已切换，请重新拖入");
+  if(!list.length) return warnTodo("请拖到 Agent 对话中");
+  const current=targets(tab);
+  if(list.length!==current.length || list.some(p=>!current.some(q=>q.pane===p.pane && q.id===p.id)))
+    return warnTodo("分屏已变化，请重新拖入");
+  if(list.length>1) {
+    view.todoChoice={list,card:drag.card};
+    cx.notify();
+  } else view.submitTodo(drag.card,list[0],cx);
+}
+
+// Commit to browsing or sending once per press. Crossing another row after
+// flipping the deck must never dispatch a card.
+export function flipTodo(view,rows,index,step) {
+  if(!rows.length) return;
+  const i=((index+step)%rows.length+rows.length)%rows.length;
+  view.todoPhase=(view.todoPhase||0)+step;
+  view.todoIndex=i;
+  view.todoTop=rows[i].id;
+  view.todoDelete=null;
+}
+
+function clearGesture(view,cx) {
+  const drag=view.todoDrag;
+  if(!drag) return;
+  view.todoDrag=null;
+  if(drag.token && shared(gestureKey)?.token===drag.token) setShared(gestureKey,null);
+  cx.notify();
+}
+
+export function grabTodo(view,card,e,cx,deck) {
+  if(view.todoBusy || view.todoEdit || view.todoChoice || checking()) return;
+  clearGesture(view,cx);
+  view.todoDrag={card,start:e.position,deck,shift:0,zoom:settings().zoom||1,step:0};
+  cx.stop_propagation();
+}
+
+export function watchTodoDrag(view,root) {
+  return root.on_window_mouse_move((e,cx)=>{
+    const drag=view.todoDrag;
+    if(!drag || drag.released) return;
+    if(e.pressed_button!=="left") return clearGesture(view,cx);
+    if(drag.token) return;
+    const dx=e.position.x-drag.start.x,dy=e.position.y-drag.start.y;
+    const zoom=drag.zoom;
+    if(!drag.browse && Math.hypot(dx,dy)<6*zoom) return;
+    const deck=drag.deck;
+    if(deck && (drag.browse || drag.card.sent || (deck.rows.length>1 && Math.abs(dy)>Math.abs(dx)))) {
+      drag.browse=true;
+      if(deck.rows.length<2) return;
+      const step=Math.round(-dy/(48*zoom));
+      const shift=Math.round((dy/zoom+step*48)/3)*3;
+      if(step===drag.step && shift===drag.shift) return;
+      if(step!==drag.step) flipTodo(view,deck.rows,deck.index+drag.step,step-drag.step);
+      drag.shift=shift;
+      drag.step=step;
+      cx.notify();
+      return;
+    }
+    drag.tab=activeTab();
+    drag.tabs=todoTargets();
+    drag.token=Date.now()+"-"+drag.card.id;
+    setShared(gestureKey,{token:drag.token,until:Date.now()+60000,split:drag.tabs.get(drag.tab)?.length>1});
+    cx.notify();
+  }).on_window_mouse_up("left",(e,cx)=>{
+    const drag=view.todoDrag;
+    if(!drag || drag.released) return;
+    if(!drag.token) {
+      if(drag.browse) view.todoSkipClick=Date.now()+100;
+      return clearGesture(view,cx);
+    }
+    // Both observers see this release. Resolve only after the title has
+    // reported a hit, regardless of the order the host visits the blocks.
+    drag.released=true;
+    cx.timer.after(35,cx=>{
+      if(view.closed || view.todoDrag!==drag) return;
+      const hit=shared(gestureKey);
+      clearGesture(view,cx);
+      if(hit?.token!==drag.token || hit.until<Date.now() || host()?.active===false) return;
+      if(drag.row) routeTodo(view,drag,drag.row,cx);
+      else if(hit.x===e.position.x && hit.y===e.position.y) routeTodo(view,drag,drag.tab,cx,true);
+    });
+  });
+}
+
+export function todoTab(view,row,tab,t) {
+  return row.when(!!view.todoDrag?.token,x=>x.cursor_grabbing().hover(y=>y.bg(t.selected)))
+    .on_mouse_up("left",()=>{if(view.todoDrag?.token) view.todoDrag.row=tab;});
+}
+
+export function todoHit(e,tree,viewport,zoom) {
+  const box=e.bounds,area=tree?.children?.find(n=>n.id==="workspace");
+  const main=area?.children.find(n=>n.id==="main");
+  const footer=tree?.children.find(n=>n.id==="status");
+  if(!box || !main || main.hidden || !footer) return false;
+  const bottom=viewport.height-(area.padding[0]+main.padding+footer.size.px)*zoom;
+  const {x,y}=e.position;
+  return x>=box.x && x<box.x+box.width && y>=box.y+box.height && y<bottom;
+}
+
+export function todoHeader(view,normal,t) {
+  const g=shared(gestureKey);
+  const dragging=g?.token && g.until>Date.now();
+  const content=dragging?h_flex().size_full().px(12).items_center().gap(8).rounded(9)
+    .bg(t.selected).text_color(t.accent).text_size(13).font_semibold()
+    .child(icon("send",16)).child(div().truncate().child(
+      g.split?"松开后选择接收待办的分屏":"拖到下方对话区，松开发送待办")):normal;
+  return div().id("todo-terminal-drop").size_full().child(content)
+    .on_window_mouse_up("left",e=>{
+      const current=shared(gestureKey);
+      if(current?.token && current.until>Date.now() &&
+        todoHit(e,layout(),window.viewport_size(),settings().zoom||1))
+        setShared(gestureKey,{...current,x:e.position.x,y:e.position.y});
+    });
+}

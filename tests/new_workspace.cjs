@@ -1,5 +1,5 @@
 const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=["frame","workspaces","inbox","dormancy","side","launch"]
+const source=["frame","workspaces","inbox","dormancy","todo_drop","side","launch"]
   .map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 const clicks=new Map(),state=new Map(),calls=[],menus=[],warnings=[];

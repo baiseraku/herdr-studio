@@ -1,3 +1,4 @@
+import { todoTab } from "./todo_drop.js";
 import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
 import { frameTheme } from "./frame.js";
 import { inboxList, syncInbox } from "./inbox.js";
@@ -298,14 +299,14 @@ export function sidebar(view) {
       const active=s.active && tab.active, title=titleOf(p,tab);
       const row=sleep.get(p?.terminal);
       const detail=[title,p?.program?.name,row?.sleeping?"已休眠":stateLabel(tab.status)].filter(Boolean).join(" · ");
-      group.child(h_flex().id(tab.id).h(33).flex_none().items_center().gap(rowGap)
+      group.child(todoTab(view,h_flex().id(tab.id).h(33).flex_none().items_center().gap(rowGap)
         .pl(indent).pr(tab.status?buttonInset:9)
         .rounded(7).cursor_pointer().when(active,x=>x.bg(colors.selected))
         .hover(x=>x.bg(active?colors.selected:colors.hover)).tooltip(detail+"\n双击重命名，右键管理对话")
         .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id}))
         .on_mouse_down("left",e=>{if(e.click_count===2) run("tab.rename",{id:tab.id});})
         .on_hover((inside,cx)=>{
-          if(!row) return;
+          if(!row || view.todoDrag) return;
           if(inside) view.overSleep=row.id;
           else if(view.overSleep===row.id) view.overSleep=null;
           cx.notify();
@@ -315,7 +316,7 @@ export function sidebar(view) {
         .child(div().flex_1().min_w(0).truncate().text_color(active?colors.ink:t.foreground)
           .when(active,x=>x.font_medium()).child(title))
         .when(!!row || !!tab.status,x=>x.child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
-          .child(row?sleepButton(view,row,t,statusMark(t,tab.status)):statusMark(t,tab.status)))));
+          .child(row?sleepButton(view,row,t,statusMark(t,tab.status)):statusMark(t,tab.status)))),tab.id,t));
       if(row && view.sleepMenu===row.key && !row.sleeping) group.child(sleepMenu(view,row,t));
       for(const item of tabs.get(tab.id).helpers) {
         group.child(helperRow(view,item,t,colors,indent,buttonInset,actionWidth));
@@ -337,6 +338,7 @@ export function sidebar(view) {
       .child(div().flex_1().text_size(12).font_semibold().text_color(t.muted).child("工作区"))
       .child(frameAction(t,"folder","addWorkspace",compact?"":"添加","选择文件夹作为新工作区",cx=>cx.spawn(()=>addWorkspace(view)))))
     .child(v_flex().id("workspace-list").flex_1().min_h(0).overflow_y_scrollbar().px(listInset).children(rows))
+    .when(!!view.todoPanel,x=>x.child(view.todoPanel))
     .child(h_flex().h(42).items_center().px(2)
       .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))
       .child(div().flex_1())

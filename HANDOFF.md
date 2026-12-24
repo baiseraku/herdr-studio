@@ -1,8 +1,11 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:14:25 +08:00**
+最后更新 **2026-12-25 01:16:16 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 01:16:16 +08:00** feat/sidebar-todos 已同步 main 的 dfa470c，热装 [侧栏待办](TODOS.md)，尚未合入 main。运行 `node tests/todos.cjs` 验证。mods/studio/todos.js 使用独立 GPUI 子视图和原生位移、透明度过渡，todo_drop.js 区分翻卡与发送。自动化测试中 1000 次移动仅请求 34 次局部刷新，翻卡未查询对话。发送经 Core 回执确认，任务完成状态仍看对话。
+  - 全套测试和源码检查见 log/todos-final.log。隔离窗口动画采样见 .cache/todo/frame*.small.png，投递使用隔离接收端，未在真实 Agent 上手动拖放。安装备份见 log/todo-install.log。安装后模块检查通过，活动对话未变，窗口无报错。测试窗口和隔离 Core 已关闭。
 
 - **2026-12-25 01:14:25 +08:00** main 已从 180c5f9 快进合并 fix/per-agent-branches 至 2709e7c，并运行 `python3 -B install.py` 热更新。未推送。接手先执行 `herdr-app status` 核对 Studio 和 errors。已运行的 Agent 保持原工作目录，切换右下角分支后可用「复制路径」告知 Agent。
 

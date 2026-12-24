@@ -4,6 +4,7 @@ import { theme } from "herdr";
 
 // Lucide 1.96.0. Each role owns one unique shape across the Studio UI.
 export const glyphs={
+  todo:"list-todo", plus:"plus", grip:"grip-vertical",
   activity:"activity", inbox:"inbox", workspaces:"layers",
   addWorkspace:"folder-plus", newSession:"message-square-plus", removeWorkspace:"folder-minus",
   accept:"mail-check", stopHelper:"circle-stop", shell:"terminal", wait:"loader-circle",

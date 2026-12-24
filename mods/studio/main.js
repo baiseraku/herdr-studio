@@ -1,3 +1,5 @@
+import { initTodos } from "./todos.js";
+import { todoHeader } from "./todo_drop.js";
 import { watchSleep, protectEdits } from "./dormancy.js";
 import { popupFrame } from "./popup.js";
 import { initBranches, branchMenu } from "./branches.js";
@@ -33,6 +35,7 @@ const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
 
 export default class Studio extends View {
   init(_,cx) {
+    if(props()?.part==="sessions") return initTodos(this,cx);
     if(props()?.part==="branches") return initBranches(this,props(),cx);
     if(props()?.part==="controls") return initControls(this,props(),cx);
     if(props()?.part==="launch") return initLaunch(this,props(),cx);
@@ -264,6 +267,8 @@ export default class Studio extends View {
     this.quotaTimer?.cancel();
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
+    this.todoPanel?.release();
+    this.todoInput?.release();
     this.filter?.release();
     this.search?.release();
     if(this.flow) {
@@ -290,7 +295,7 @@ export default class Studio extends View {
     if(props()?.part==="launch") return popupFrame(launchMenu(this));
     if(props()?.part==="terminal-rail") return rail(this,true);
     if(props()?.part==="terminal-title") {
-      return watchCard(this,terminalHeader().id("studio-terminal-header"),cx);
+      return todoHeader(this,watchCard(this,terminalHeader().id("studio-terminal-header"),cx),theme());
     }
     if(props()?.part==="status") {
       watchSpaces(this,cx);
