@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from . import history, store
+from . import history, osc_resume, store
 
 
 class ManagedLauncher:
@@ -31,18 +31,24 @@ class ManagedLauncher:
         self.generation = 0
         self.args = []
         self.ctl = str(Path(__file__).resolve().with_name("ctl.py"))
+        self.entry = Path(__file__).resolve().with_name("agent_launcher.py")
+        self.reported_resume = None
+        self._reg_mtime = None
+        self._next_resume_check = 0.0
         self.home = store.codex_home_path().resolve() if agent == "codex" else None
         self.binary = (
             os.environ.get("STUDIO_CODEX_BIN") or os.environ.get("FERRET_CODEX_BIN") or "codex"
             if agent == "codex"
             else os.environ.get(f"STUDIO_{agent.upper()}_BIN") or agent
         )
+        self.osc_token = os.environ.pop("OSC7577_TOKEN", None)
         self.env = dict(
             os.environ,
             STUDIO_AGENT=agent,
             STUDIO_INSTANCE_ID=self.instance,
             STUDIO_RUNTIME_CTL=self.ctl,
         )
+        self.env.pop("OSC7577_TOKEN", None)
         if agent == "codex":
             self.env.update(
                 CODEX_HOME=str(self.home),
@@ -88,6 +94,16 @@ class ManagedLauncher:
                 args = ["--no-daemon", *args]
             self.child = subprocess.Popen([self.binary, *args], cwd=cwd, env=self.env)
             self._record_codex("running", self.child.pid)
+            if self.generation == 1:
+                initial_sid = osc_resume.codex_initial_session(args)
+                if initial_sid and history.saved({
+                    "agent": "codex", "cwd": cwd,
+                    "codexHome": str(self.home), "sessionId": initial_sid,
+                }):
+                    store.register_codex_session(
+                        self.instance, initial_sid, cwd=cwd,
+                        generation=self.generation, codex_home=self.home,
+                    )
         else:
             self.child = subprocess.Popen([self.binary, *args], cwd=cwd, env=self.env)
             self._record_other(args, cwd)
@@ -140,6 +156,8 @@ class ManagedLauncher:
             return "expectation_mismatch"
         if self.agent == "mcode" and store.lookup_instance(self.instance) != row:
             return "conversation_changed"
+        if self.osc_token:
+            self._emit_resume_for(row, sid)
         if not self._stop_child(4.0):
             return "stop_timeout"
         self.paused = True
@@ -273,6 +291,54 @@ class ManagedLauncher:
                 except (OSError, TypeError, ValueError, store.StoreError):
                     continue
 
+    def _emit_resume_for(self, row, sid):
+        try:
+            if not history.saved(dict(row, sessionId=sid)):
+                return
+            cmd = osc_resume.resume_command(
+                self.agent, self.entry, self.args, sid,
+                row.get("cwd") or self.cwd, self.helper_options,
+            )
+            if not cmd:
+                return
+            marker = (sid, tuple(cmd))
+            if marker == self.reported_resume:
+                return
+            if osc_resume.emit(osc_resume.format_osc7577(os.getpid(), cmd, self.osc_token)):
+                self.reported_resume = marker
+        except (OSError, ValueError, TypeError, sqlite3.Error, store.StoreError):
+            pass
+
+    def _sync_osc_resume(self):
+        if not self.osc_token or self.closing:
+            return
+        now = time.monotonic()
+        if now < self._next_resume_check:
+            return
+        with self.guard:
+            if self.paused or self.closing or self.child is None or self.child.poll() is not None:
+                return
+            child_pid = self.child.pid
+        try:
+            if self.agent == "agy":
+                self._next_resume_check = now + (10.0 if self.reported_resume else 1.0)
+                sid = history.agy_id(child_pid)
+                if sid:
+                    self._emit_resume_for({"agent": "agy", "cwd": self.cwd}, sid)
+            else:
+                self._next_resume_check = now + 1.0
+                mtime = store.registry_path().stat().st_mtime_ns
+                if mtime == self._reg_mtime:
+                    return
+                self._reg_mtime = mtime
+                row = store.lookup_instance(self.instance)
+                sid = row.get("sessionId")
+                if sid:
+                    self._emit_resume_for(row, sid)
+        except (OSError, ValueError, TypeError, sqlite3.Error,
+                subprocess.SubprocessError, store.StoreError):
+            pass
+
     def run(self, args):
         for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, self.signal)
@@ -288,6 +354,10 @@ class ManagedLauncher:
                 server.settimeout(0.2)
                 self.args = args
                 self.spawn(args, self.cwd)
+                if self.osc_token and self.address:
+                    threading.Thread(
+                        target=osc_resume.enable_keep, args=(self.address,), daemon=True,
+                    ).start()
                 worker = threading.Thread(target=self.listen, args=(server,), daemon=True)
                 worker.start()
                 while not self.closing:
@@ -295,6 +365,7 @@ class ManagedLauncher:
                         if not self.paused and self.child.poll() is not None:
                             self.closing = True
                             break
+                    self._sync_osc_resume()
                     time.sleep(0.05)
                 worker.join(timeout=6)
                 return self.child.poll() or 0

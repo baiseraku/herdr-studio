@@ -12,6 +12,7 @@ python3 -B tests/test_slides.py
 python3 -B tests/test_icons.py
 python3 -B tests/test_runtime_dormancy.py
 python3 -B tests/test_runtime_ctl.py
+python3 -B tests/test_runtime_osc_resume.py
 if test "$(uname)" = Darwin; then
   python3 -B tests/test_lid.py
   python3 -B tests/install_check.py

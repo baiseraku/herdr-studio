@@ -1,0 +1,64 @@
+"""Herdr Core OSC 7577 resume reporting and one-shot keep registration."""
+from base64 import b64encode
+from hashlib import sha256
+import os
+import re
+import time
+
+from . import history, store
+
+
+def format_osc7577(pid, args, token, now=None):
+    argv = ",".join(b64encode(os.fsencode(arg)).decode("ascii") for arg in args)
+    body = f"pid={int(pid)}:time={int(now if now is not None else time.time())}:argv={argv}"
+    signature = sha256(f"{body}:{token}".encode("utf-8")).hexdigest()
+    return f"\x1b]7577;{body}:mac={signature}\x1b\\"
+
+
+def emit(sequence):
+    try:
+        os.write(1, sequence.encode("ascii"))
+        return True
+    except OSError:
+        return False
+
+
+def codex_initial_session(args):
+    tokens = args[:args.index("--")] if "--" in args else args
+    for i, arg in enumerate(tokens):
+        if arg == "resume" and i + 1 < len(tokens):
+            try:
+                return store.session_uuid(tokens[i + 1])
+            except store.StoreError:
+                return None
+    return None
+
+
+def resume_command(agent, launcher_script, raw_args, sid, cwd, helper_options=None):
+    if not sid or agent not in store.AGENTS:
+        return None
+    if agent == "codex":
+        try:
+            uid = store.session_uuid(sid)
+        except store.StoreError:
+            return None
+        options = history.codex_safe_args(raw_args, cwd)
+        if helper_options and "effort" in helper_options:
+            effort = helper_options["effort"]
+            options.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        options.extend(["resume", uid])
+        return ["/usr/bin/python3", "-I", "-B", str(launcher_script), "codex", *options]
+    args = history.resume_args(agent, raw_args, sid)
+    if not args:
+        return None
+    return ["/usr/bin/python3", "-I", "-B", str(launcher_script), agent, *args]
+
+
+def enable_keep(address):
+    if not isinstance(address, str) or not re.fullmatch(r"t[0-9a-z]+", address):
+        return False
+    try:
+        result = store.rpc("terminal.keep", dict(terminal=address, keep=True), timeout=2)
+        return bool(isinstance(result, dict) and result.get("keep"))
+    except (OSError, ValueError, TypeError, store.StoreError):
+        return False

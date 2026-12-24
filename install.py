@@ -154,7 +154,7 @@ def deploy(home, files, tools=()):
                 'commit_text.py','mirror.py','remote_save.py',
                 'slides.py','table.py','transfer.py','transfer_io.py')}
     required.update(module/'runtime'/name for name in (
-        '__init__.py','store.py','helper_options.py','history.py','launcher.py',
+        '__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py',
         'agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():
