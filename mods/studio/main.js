@@ -269,6 +269,7 @@ export default class Studio extends View {
     this.lidWatchTimer?.cancel();
     this.todoPanel?.release();
     this.todoInput?.release();
+    this.todoFocus?.release();
     this.filter?.release();
     this.search?.release();
     if(this.flow) {

@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:21:04 +08:00**
+最后更新 **2026-12-25 01:27:42 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 01:27:42 +08:00** 待办编辑器单独绑定 ⌘ Enter，普通回车换行。Herdr 实窗验证两行文字生成一张卡，已移除测试卡。图标中心各距边缘 20，正文与图标区域间隔 8，删除提示左内边距 14。运行 `node tests/todos.cjs`。已热装，完整测试见 log/todo-icons.log，备份见 log/todo-{key,spacing,icons}-install.log。独立窗口预览见 .cache/todo/{normal,confirm}-card.png。
 
 - **2026-12-25 01:21:04 +08:00** main 已从 dfa470c 快进合并 feat/sidebar-todos 的 787a7ed，随后按要求改成[拖放只填入输入框](TODOS.md)并热装，未推送。运行 `node tests/todos.cjs`。todo_drop.js 在目标分屏聚焦、身份和状态复核后调用 terminal.paste，不再提交或归档。换行和控制字符合并为空格。暂用系统剪贴板，仅恢复未被替换的纯文本。旧版已发送记录可移回待办。
   - 全测与检查见 log/todos-draft.log，本机备份见 log/todos-draft-install.log。热装后窗口无报错，活动对话不变。填入与焦点切换使用模拟测试，未改动真实 Agent 草稿。

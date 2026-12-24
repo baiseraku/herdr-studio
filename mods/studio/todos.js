@@ -5,6 +5,7 @@ import { action, icon } from "./ui.js";
 import { frameTheme } from "./frame.js";
 import { watchTodoDrag, fillTodo, grabTodo, flipTodo } from "./todo_drop.js";
 
+const editorContext="StudioTodoEditor",saveAction="studio_todo_save";
 const todoStore="studio.todos.v1";
 const todoWarn=title=>notify({title,level:"warning"});
 const summary=card=>card.text.replace(/\s+/g," ");
@@ -39,6 +40,12 @@ export function initTodos(view,cx) {
     view.todoError=true;
     return;
   }
+  // Textarea handles Return before a bubbling key-down can reach the card.
+  // Scope the action to this editor, including GPUI's nested Input context.
+  view.todoFocus=cx.focus_handle();
+  cx.bind_keys([editorContext,editorContext+" > Input"].map(context=>({
+    context,keystroke:"cmd-enter",action:saveAction
+  })));
   view.todoInput=TextareaState.new({placeholder:"写下要交给 Agent 的任务…",rows:3});
   view.fillCard=(card,target,cx)=>{
     if(view.todoBusy || !view.todos.includes(card) || card.sent || view.todoEdit) return;
@@ -88,10 +95,16 @@ function finishTodo(view,save) {
 
 function todoEditor(view,t) {
   return v_flex().p(7).gap(4).rounded(9).border_1().border_color(t.accent).bg(t.surface)
-    .on_key_down((e,cx)=>{
-      if(e.key!=="escape" && e.keystroke!=="cmd-enter") return;
+    .id("todo-editor").track_focus(view.todoFocus).key_context(editorContext)
+    .on_action(saveAction,(_,cx)=>{
       cx.stop_propagation();
-      finishTodo(view,e.key!=="escape");
+      finishTodo(view,true);
+      cx.notify();
+    })
+    .on_key_down((e,cx)=>{
+      if(e.key!=="escape") return;
+      cx.stop_propagation();
+      finishTodo(view,false);
       cx.notify();
     })
     .child(Textarea.new(view.todoInput).h(70).w_full().text_size(13).text_color(t.foreground))
@@ -102,34 +115,37 @@ function todoEditor(view,t) {
 
 function todoCard(view,card,t,deck) {
   const key=card.id, dragging=view.todoDrag?.token && view.todoDrag.card===card;
-  const busy=view.todoBusy===card;
-  const row=h_flex().when(!!deck,x=>x.id("todo-"+key)).h(47).rounded(9).flex_none().items_center().px(5).gap(4)
+  const busy=view.todoBusy===card,confirming=!!deck && view.todoDelete===card;
+  // Centre both icons 20px from the edge. Passive layers use exactly the
+  // same slots and text flow as the active card throughout a transition.
+  const row=h_flex().when(!!deck,x=>x.id("todo-"+key)).h(47).rounded(9).flex_none().items_center()
+    .pl(confirming?14:10).pr(confirming?9:8).gap(confirming?4:8)
     .border_1().border_color(dragging?t.accent:t.border).bg(dragging?t.selected:t.surface);
-  if(!deck) {
-    row.child(div().w(card.sent?14:20).flex_none().child(icon(card.sent?"send":"grip",14,t.muted)))
-      .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().text_size(13).font_medium().child(summary(card)))
-        .when(!!card.sent,x=>x.child(div().truncate().text_size(11).text_color(t.muted).child(card.to))));
-    if(card.sent) row.child(div().w(24).child(icon("back",15,t.muted)));
-    return row.child(div().w(22).child(icon("close",15,t.muted)));
-  }
-  if(view.todoDelete===card) return row
-    .child(div().flex_1().truncate().text_size(12).child("删除卡片？"))
-    .child(action("todo-keep",null,"取消","保留卡片",()=>{view.todoDelete=null;},false,t))
+  if(confirming) return row
+    .child(div().flex_1().min_w(0).truncate().text_size(12).child("删除卡片？"))
+    .child(action("todo-keep",null,"取消","保留卡片",()=>{view.todoDelete=null;},false,t).px(5))
     .child(action("todo-remove",null,"删除","确认删除",()=>{
       if(saveTodos(view,view.todos.filter(c=>c!==card))) view.todoDelete=null;
-    },false,t));
-  if(!card.sent && !view.todoBusy) row.child(
-    h_flex().id("todo-grip-"+key).w(20).h_full().items_center().justify_center().cursor_grab()
-      .tooltip("拖到侧栏对话或右侧对话区，仅填入输入框")
-      .on_mouse_down("left",(e,cx)=>grabTodo(view,card,e,cx))
-      .child(icon("grip",16,dragging?t.accent:t.muted)));
-  else row.child(icon(busy?"wait":"send",14,t.muted));
-  const body=v_flex().id("todo-body-"+key).flex_1().min_w(0).justify_center().h_full()
-    .tooltip(card.text+(card.sent?"\n已发送至 "+card.to:"\n点击编辑 · 上下拖动翻看 · 向右拖入输入框，手动发送"))
+    },false,t).px(5));
+  const grip=h_flex().w(20).flex_none().h_full().items_center().justify_center()
+    .child(icon(busy?"wait":card.sent?"send":"grip",16,dragging?t.accent:t.muted));
+  if(deck && !card.sent && !view.todoBusy) grip.id("todo-grip-"+key).cursor_grab()
+    .tooltip("拖到侧栏对话或右侧对话区，仅填入输入框")
+    .on_mouse_down("left",(e,cx)=>grabTodo(view,card,e,cx));
+  row.child(grip);
+  const body=v_flex().flex_1().min_w(0).justify_center().h_full()
     .child(div().truncate().text_size(13).font_medium().child(summary(card)))
     .when(!!card.sent,x=>x.child(div().truncate().text_size(11).text_color(t.muted).child(card.to)));
+  if(!deck) {
+    row.child(body);
+    const previewIcon=name=>h_flex().size(24).flex_none().items_center().justify_center()
+      .child(icon(name,15,t.muted));
+    if(card.sent) row.child(previewIcon("back"));
+    return row.child(previewIcon("close"));
+  }
   if(!view.todoBusy) {
+    body.id("todo-body-"+key)
+      .tooltip(card.text+(card.sent?"\n已发送至 "+card.to:"\n点击编辑 · 上下拖动翻看 · 向右拖入输入框，手动发送"));
     if(dragging || view.todoDrag?.browse) body.cursor_grabbing(); else body.cursor_grab();
     body.on_mouse_down("left",(e,cx)=>grabTodo(view,card,e,cx,deck))
       .on_click((_,cx)=>{
@@ -140,14 +156,14 @@ function todoCard(view,card,t,deck) {
       });
   }
   row.child(body);
-  if(view.todoBusy) return row;
+  if(view.todoBusy) return row.child(div().w(24).flex_none());
   if(card.sent) row.child(action("todo-back-"+key,"back","","移回待办",()=>{
     if(saveTodos(view,[{id:key,text:card.text},...view.todos.filter(c=>c!==card)])) {
       view.todoTop=key;
       view.todoHistory=false;
     }
-  },false,t));
-  return row.child(action("todo-delete-"+key,"close","","删除待办",()=>{view.todoDelete=card;},false,t).size(22));
+  },false,t).px(0).size(24));
+  return row.child(action("todo-delete-"+key,"close","","删除待办",()=>{view.todoDelete=card;},false,t).px(0).size(24));
 }
 
 function todoDeck(view,rows,index,t) {

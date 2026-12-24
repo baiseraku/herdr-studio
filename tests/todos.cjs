@@ -7,6 +7,7 @@ function el() {
   const props={},w=new Proxy({props},{get:(obj,k)=>k==="props"?props:(...args)=>{
     if(k==="when") return args[0]?args[1](w):w;
     if(k==="id") nodes.set(args[0],w);
+    if(k==="on_action") props[args[0]]=args[1];
     if(k==="transition") props[args[0]+"Motion"]=args[1];
     else props[k]=args.at(-1);
     return w;
@@ -14,8 +15,9 @@ function el() {
   return w;
 }
 let clip="previous",draft="existing ",focus={pane:"p1",terminal:"t1",tab:"a"},copyDuringPaste=false;
-const operations=[];
+const operations=[],bindings=[];
 const cx={
+  focus_handle:()=>({}),bind_keys:list=>bindings.push(...list),
   read_from_clipboard:()=>clip,write_to_clipboard:v=>clip=v,
   sleep:async ms=>{if(ms===100 && copyDuringPaste) clip="new copy";},
   new:Panel=>new Panel(),notify:()=>renders++,stop_propagation(){},
@@ -66,7 +68,24 @@ async function up(x,y,row=false) {
 }
 async function main() {
   api.initTodos(v,cx);render();
-  for(const text of ["one","two","--test\n$HOME"]) {
+  click("todo-add");
+  const editor=get("todo-editor");
+  assert.equal(editor.track_focus,v.todoFocus);
+  assert(editor.key_context);
+  assert(bindings.every(b=>b.context.startsWith(editor.key_context) && b.keystroke==="cmd-enter"));
+  const binding=bindings.find(b=>b.context===editor.key_context+" > Input");
+  const save=()=>{get("todo-editor")[binding.action]({},cx);render();};
+  v.todoInput.set_value("   ");save();assert(v.todoEdit);
+  v.todoInput.set_value("line 1");
+  editor.on_key_down({key:"enter",keystroke:"enter"},cx);
+  assert(v.todoEdit);assert.equal(v.todos.length,0);
+  v.todoInput.set_value("line 1\nline 2");save();
+  assert.equal(v.todos[0].text,"line 1\nline 2");assert(!v.todoEdit);
+  click("todo-body-"+v.todos[0].id);
+  v.todoInput.set_value("one");save();
+  assert.equal(v.todos.length,1);assert.equal(v.todos[0].text,"one");
+  assert.equal(operations.length,0);
+  for(const text of ["two","--test\n$HOME"]) {
     click("todo-add");v.todoInput.set_value(text);click("todo-save");
   }
   v={};api.initTodos(v,cx);render();
@@ -125,7 +144,12 @@ async function main() {
   v={};api.initTodos(v,cx);render();
   click("todo-history");down(body);move(0,-10);render();
   assert(Number.isFinite(get("todo-layer-0").top));await up(500,300);
-  click("todo-back-"+first.id);click("todo-delete-"+first.id);click("todo-keep");
+  click("todo-back-"+first.id);click("todo-delete-"+first.id);
+  assert.equal(get("todo-"+first.id).pl,14);assert.equal(get("todo-"+first.id).pr,9);
+  click("todo-keep");
+  const card=get("todo-"+first.id);
+  assert.deepEqual([card.pl,card.gap,card.pr],[10,8,8]);
+  assert.equal(card.pl+get("todo-grip-"+first.id).w/2,card.pr+get("todo-delete-"+first.id).size/2);
   click("todo-delete-"+first.id);click("todo-remove");assert.equal(v.todos.length,2);
   assert.equal(v.todos[0].id,second.id);assert(!v.todos[0].sent);
   console.log("Todo storage, animation, paste without submit, focus guards, history and deletion passed");
