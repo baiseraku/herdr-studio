@@ -56,6 +56,16 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     import os
     icon=Path('/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns')
     assert install.install(root,icon) is None
+    # Simulate a previous release without keeping the retired sources in this repo.
+    old=Path('mods/studio/worktrees.js')
+    custom=Path('mods/studio/tree_menu.js')
+    assert not (root/old).exists() and not (root/custom).exists()
+    (root/old).write_bytes(b'previous release')
+    (root/custom).write_text('local customization')
+    with patch.dict(install.RETIRED, {old.name:{install.sha256(b'previous release').hexdigest()}}):
+        saved=install.install(root,icon)
+        assert (saved/old).read_bytes()==b'previous release' and not (root/old).exists()
+        assert (root/custom).read_text()=='local customization'
     layout=root/'layouts/studio.json'
     dark=root/'themes/studio-dark.json'
     layout.write_text('custom layout')

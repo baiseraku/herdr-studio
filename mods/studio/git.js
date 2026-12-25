@@ -92,12 +92,12 @@ export async function branches(repo) {
   const rows=[];
   for(const line of refs.split("\n")) {
     if(!line) continue;
-    const [ref,oid,sym,upstream,tree]=line.split("\t");
+    const [ref,oid,sym,upstream,checkout]=line.split("\t");
     if(sym || !oid || !/^refs\/(heads|remotes)\//.test(ref)) continue;
     const remote=ref.startsWith("refs/remotes/");
     const name=ref.slice(remote?13:11);
     const current=ref===repo.head;
-    rows.push({name,ref,oid,remote,current,upstream,occupied:!current && !!tree});
+    rows.push({name,ref,oid,remote,current,upstream,checkout,occupied:!current && !!checkout});
   }
   if(repo.branch && !rows.some(b=>b.current))
     rows.unshift({name:repo.branch,ref:repo.head,remote:false,current:true,unborn:true});
@@ -128,7 +128,7 @@ function switchError(error) {
   }
   if(files.size) return ["未提交文件",...files].join("\n");
   if(/would be overwritten|would be removed|被覆盖|被移除/i.test(raw)) return "有未提交文件";
-  if(/already (checked out|used by worktree)|工作树.*使用/i.test(raw)) return "分支已在其他工作树中使用";
+  if(/already (checked out|used by worktree)|工作树.*使用/i.test(raw)) return "分支已在其他目录检出";
   if(/already exists|已经存在/i.test(raw)) return "分支已存在";
   if(/needs merge|resolve your current index|解决.*冲突/i.test(raw)) return "有未解决的合并冲突";
   if(/permission denied|权限不足/i.test(raw)) return "没有切换权限";
@@ -145,7 +145,8 @@ export async function switchBranch(repo,row,stillHere) {
   const target=localName(row);
   if(!target || target.startsWith("-") || target.includes("@{") || target==="HEAD")
     throw Error("请输入有效的分支名");
-  if(row.current || row.occupied) throw Error("该分支已在工作树中使用");
+  if(row.current) throw Error("当前已在此分支");
+  if(row.occupied) throw Error("分支已在其他目录检出");
   if(repo.mirror) {
     if(!stillHere()) throw Error("当前对话或目录已变化，请重新打开分支菜单");
     const {local,binding,choice}=repo.mirror;

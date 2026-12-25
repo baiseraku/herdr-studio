@@ -1,8 +1,19 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 15:24:11 +08:00**
+最后更新 **2026-12-25 16:54:27 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 16:54:27 +08:00** Agent 分支隔离与合并后自动回收随本次本地 main 提交交付，未推送。提交前已复测模块导入、分支对话、Shell 切换和启动菜单。接手运行 `node tests/agent_branches.cjs`。
+
+- **2026-12-25 16:53:13 +08:00** 本地 main（53c6d7c）已热装 Agent 分支隔离，未提交或推送。接手执行 `node tests/agent_branches.cjs`。此项取代上一条中 Agent 直接切换分支的行为。
+  - 工作区「＋ → 选择分支」或 Agent 底栏「仓库 ｜ 分支」选好分支与 Agent 后，通过 tab.new 或 space.new 以对应目录启动新对话。现有进程留在原目录。普通 Shell 保留原地切换。Ferret 镜像需到仓库所在机器上启动。
+  - mods/studio/agent_branch.js 管理对话与定时检查。agent_branch.py 在仓库所在机器创建目录，校验 Git 元数据与 Studio 登记，每分钟仅回收确实已并入主分支且无占用、无本地修改及未跟踪或忽略文件的目录。保留所有 Git 分支。操作见 README.md。
+  - `bash tests/run.sh` 通过，见 log/agent-branch-tests.log。最后修正异常视图及程序识别后，相关 8 组检查通过。安装版以模拟 Herdr API 和真实临时仓库复测通过，远程路径在本机模拟。源码与安装版 herdr-app check 通过，运行状态 errors 为空。9 个模块与本机安装一致，备份 ~/.config/herdr-app/backups/studio-install-31504857e41f40c790158d61d66afddf。
+
+- **2026-12-25 16:44:42 +08:00** 本地 main（53c6d7c）已移除 Studio 的工作树选择、创建和启动功能，已同步本机，未提交或推送。复测运行 `node tests/branch_menu.cjs`。
+  - Agent、终端直接在选中仓库切换或创建分支，同一目录的对话共用分支。每个对话仍单独记录仓库，旧路径不再生效。底栏和变更面板跟随真实检出，保留覆盖冲突和分支占用保护。没有修改用户的 Git 工作树。
+  - `bash tests/run.sh` 通过，见 log/branch-only-tests.log。源码和安装版 herdr-app check 均通过，运行状态 errors 为空。install.deploy 更新 9 个文件，按内容摘要移除 4 个旧版插件文件，备份 ~/.config/herdr-app/backups/studio-install-a3f70630ba51403bb5dc01a4c9bc651f。
 
 - **2026-12-25 15:24:11 +08:00** 本次 main 提交修复了待办左侧阴影和横滑裁剪，已在本机热装。接手运行 `node tests/todos.cjs`。
   - Herdr 原生侧栏会裁掉工作区外边距。`layouts/studio.json` 将左侧 10px 移入侧栏，`side.js` 按内容区判断宽窄，`motion.js` 计入右侧固定留白。该机侧栏总宽 247px，内容保持 237px。右侧终端距窗口 12px。

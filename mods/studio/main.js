@@ -1,3 +1,4 @@
+import { observeBranches, startCollection } from "./agent_branch.js";
 import { initTodos } from "./todos.js";
 import { todoHeader } from "./todo_drop.js";
 import { watchSleep, protectEdits } from "./dormancy.js";
@@ -40,7 +41,11 @@ export default class Studio extends View {
     if(props()?.part==="controls") return initControls(this,props(),cx);
     if(props()?.part==="launch") return initLaunch(this,props(),cx);
     if(props()?.part==="preview") {initFilter(this);this.editFocus=cx.focus_handle();}
-    if(props()?.part==="status") {startStatus(this,cx);startMotion(this,cx);}
+    if(props()?.part==="status") {
+      startStatus(this,cx);
+      startMotion(this,cx);
+      if(!checking()) startCollection(this,cx);
+    }
   }
   sessions=new Map();
   width=450;
@@ -264,6 +269,7 @@ export default class Studio extends View {
     if(this.move) stopMotion(this);
     this.sleepTimer?.cancel();
     this.gitTimer?.cancel();
+    this.branchTimer?.cancel();
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
     this.todoExpiry?.cancel();
@@ -272,10 +278,7 @@ export default class Studio extends View {
     this.todoFocus?.release();
     this.filter?.release();
     this.search?.release();
-    if(this.flow) {
-      this.flow.closed=true;
-      this.flow.search?.release();
-    }
+    if(this.flow) this.flow.closed=true;
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
     this.sessions.clear();
@@ -300,6 +303,7 @@ export default class Studio extends View {
     }
     if(props()?.part==="status") {
       watchSpaces(this,cx);
+      if(!checking()) observeBranches(this,cx);
       watchInbox(this,cx);
       watchSleep(this,cx);
       watchGit(this,cx);

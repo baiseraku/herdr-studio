@@ -68,7 +68,12 @@ function homeTabs(all) {
 
 function liveFolder(space,all) {
   const ids=new Set(space.tabs.map(t=>t.id));
-  return all.find(p=>ids.has(p.tab) && p.cwd)?.cwd;
+  const cwd=all.find(p=>ids.has(p.tab) && p.cwd)?.cwd;
+  // Keep the workspace launch root stable after a branch conversation closes.
+  if(!cwd) return;
+  const owner=Object.values(shared("studio.agentBranches")||{}).find(e=>e.job && e.on===(space.machine||null) &&
+    (cwd===e.job.folder || cwd.startsWith(e.job.folder+"/")));
+  return owner?.job.root||cwd;
 }
 
 export function workspaceFolder(space,all) {

@@ -33,7 +33,7 @@ def repository(folder):
         raise GitError('远端仓库位置已变化，请刷新')
     top = git(folder, 'rev-parse', '--show-toplevel')
     if Path(top).resolve() != folder:
-        raise GitError('远端工作树与所选目录不符')
+        raise GitError('远端仓库与所选目录不符')
     directory = git(folder, 'rev-parse', '--absolute-git-dir')
     head = git(folder, 'symbolic-ref', '-q', 'HEAD', allow=(1,))
     commit = git(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}', allow=(1,))

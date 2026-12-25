@@ -95,7 +95,7 @@ const change=(name,guard=()=>true)=>api.switchBranch(repo,rows.find(r=>r.name===
   git("worktree","add",path.join(root,"other"),"topic");
   await read();
   assert(rows.find(r=>r.name==="topic").occupied);
-  await assert.rejects(change("topic"),/工作树/);
+  await assert.rejects(change("topic"),/其他目录检出/);
   git("switch","--detach");
   await read();
   assert.equal(repo.branch,null);

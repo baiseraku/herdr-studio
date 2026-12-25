@@ -1,4 +1,5 @@
 """Build first, then install only the versioned Studio layout, themes and helpers."""
+from hashlib import sha256
 import json
 import os
 import re
@@ -12,6 +13,24 @@ ROOT = Path(__file__).resolve().parent
 HOME = Path.home()/'.config/herdr-app'
 BUILD = ROOT/'build'
 ICON = Path('/Applications/Herdr.app/Contents/Resources/Herdr.icns')
+
+
+# Only retire unmodified assets shipped by earlier Studio releases.
+RETIRED = {
+    'worktrees.js': {
+        'b323743fe8300c7a6c4966b4044ba3736543621ca8a47ba8340d13c278522789',
+        'f72e0ca338cb80ccbff56629e10fc4f35f22654d4d4cd640f68e76ce820b38c5',
+    },
+    'tree_menu.js': {
+        '79408db9899e37c8051e737757dd3da08241b0651d0d99b3997605eea7598829',
+    },
+    'icons/git-fork.svg': {
+        '959d2b34b149956e3232ee5d85e0e2b3ffa15355d2dab9b6df14b38b73213129',
+    },
+    'icons/folder-tree.svg': {
+        '6aa55595a27c1482105089d913e6cc102d1d3402cad58368e35ecd480463be62',
+    },
+}
 
 
 def build_tool(name, inputs, flags=()):
@@ -149,7 +168,7 @@ def install(home=HOME, icon=ICON):
 def deploy(home, files, tools=()):
     """Stage and back up the entire change set before publishing any file."""
     module = Path('mods/studio')
-    required = {module/name for name in ('main.js','changes.js','git_history.py',
+    required = {module/name for name in ('main.js','changes.js','git_history.py','agent_branch.py',
                 'git_worker.py','git_mirror.py','private_names.py','ferret_bridge.py',
                 'commit_text.py','mirror.py','remote_save.py',
                 'slides.py','table.py','transfer.py','transfer_io.py')}
@@ -182,6 +201,13 @@ def deploy(home, files, tools=()):
         if dest.exists() and dest.read_bytes()==src.read_bytes() and (src not in tools or os.access(dest,os.X_OK)):
             continue
         changes[rel] = dest.exists()
+    for name, digests in RETIRED.items():
+        rel = module/name
+        dest = home/rel
+        if (rel not in files and not dest.is_symlink() and dest.is_file()
+                and dest.resolve().is_relative_to(home.resolve())
+                and sha256(dest.read_bytes()).hexdigest() in digests):
+            changes[rel] = True
     if not changes:
         return None
 
@@ -194,24 +220,30 @@ def deploy(home, files, tools=()):
         for rel, existed in changes.items():
             staged = staging/rel
             staged.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copy2(files[rel], staged)
+            if rel in files:
+                shutil.copy2(files[rel], staged)
             if existed:
                 backup.mkdir(parents=True,exist_ok=True)
                 os.chmod(backup, 0o700)
                 original = backup/rel
                 original.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                 shutil.copy2(home/rel, original)
+                if rel not in files and sha256(original.read_bytes()).hexdigest() not in RETIRED[str(rel.relative_to(module))]:
+                    raise RuntimeError(f'安装期间文件已变化 {home/rel}')
 
         published = []
         try:
             # Load imported modules before their entry point, layout last.
-            for rel in sorted(changes,key=lambda p:(p.parts[0]=='layouts',p.name=='main.js')):
+            for rel in sorted(changes,key=lambda p:(p not in files, p.parts[0]=='layouts', p.name=='main.js')):
                 dest = home/rel
                 dest.parent.mkdir(exist_ok=True,parents=True)
                 if (dest.is_symlink() or dest.exists()!=changes[rel] or
                         (changes[rel] and dest.read_bytes()!=(backup/rel).read_bytes())):
                     raise RuntimeError(f'安装期间文件已变化 {dest}')
-                os.replace(staging/rel, dest)
+                if rel in files:
+                    os.replace(staging/rel, dest)
+                else:
+                    dest.unlink()
                 published.append(rel)
         except BaseException as exc:
             failed = []

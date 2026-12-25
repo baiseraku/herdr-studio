@@ -1,6 +1,6 @@
 import { agents, appHome, exec, readTextFile, shared, window as host } from "herdr";
 import { gitScope } from "./branch_status.js";
-import { locateTree as locate } from "./worktrees.js";
+import { locate } from "./git.js";
 import { parsePatch } from "./diff.js";
 
 let program;

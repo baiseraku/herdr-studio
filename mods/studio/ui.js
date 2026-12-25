@@ -26,7 +26,7 @@ export const glyphs={
   awake:"moon", pin:"pin",
 
   repo:"folder-git", branch:"git-branch", newBranch:"git-branch-plus", commit:"git-commit-horizontal",
-  switchRepo:"chevrons-up-down", worktree:"git-fork", newTree:"folder-tree", clean:"circle-check",
+  switchRepo:"chevrons-up-down", clean:"circle-check",
   dirty:"circle-alert",
 
   directory:"folder",
