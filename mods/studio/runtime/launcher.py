@@ -13,6 +13,10 @@ import time
 from . import history, osc_resume, store
 
 
+def _retry_delay(failures):
+    return min(30.0, 2.0 ** min(failures, 5))
+
+
 class ManagedLauncher:
     def __init__(self, agent, settings=None):
         if agent not in store.AGENTS:
@@ -34,8 +38,10 @@ class ManagedLauncher:
         self.entry = Path(__file__).resolve().with_name("agent_launcher.py")
         self.reported_resume = None
         self._reg_mtime = None
+        self._registry_failures = 0
         self._pending_resume_key = None
         self._resume_failures = 0
+        self._resume_retry_at = 0.0
         self._next_resume_check = 0.0
         self.home = store.codex_home_path().resolve() if agent == "codex" else None
         self.binary = (
@@ -312,6 +318,31 @@ class ManagedLauncher:
         except (OSError, ValueError, TypeError, sqlite3.Error, store.StoreError):
             return False
 
+    def _sync_registered_resume(self, now):
+        # Watch for a new session even while the previous one is backing off.
+        mtime = store.registry_path().stat().st_mtime_ns
+        retry_due = self._resume_failures > 0 and now >= self._resume_retry_at
+        if mtime == self._reg_mtime and not retry_due:
+            return
+        row = store.lookup_instance(self.instance)
+        self._reg_mtime = mtime
+        sid = row.get("sessionId")
+        if sid:
+            key = (sid, row.get("generation"), row.get("cwd"))
+            if key != self._pending_resume_key:
+                self._pending_resume_key = key
+                self._resume_failures = 0
+                self._resume_retry_at = 0.0
+            elif now < self._resume_retry_at:
+                return
+            if not self._emit_resume_for(row, sid):
+                self._resume_failures += 1
+                self._resume_retry_at = now + _retry_delay(self._resume_failures)
+                return
+        self._pending_resume_key = None
+        self._resume_failures = 0
+        self._resume_retry_at = 0.0
+
     def _sync_osc_resume(self):
         if not self.osc_token or self.closing:
             return
@@ -330,32 +361,13 @@ class ManagedLauncher:
                     self._emit_resume_for({"agent": "agy", "cwd": self.cwd}, sid)
             else:
                 self._next_resume_check = now + 1.0
-                mtime = store.registry_path().stat().st_mtime_ns
-                if mtime == self._reg_mtime:
-                    return
-                row = store.lookup_instance(self.instance)
-                sid = row.get("sessionId")
-                if not sid:
-                    self._reg_mtime = mtime
-                    self._pending_resume_key = None
-                    self._resume_failures = 0
-                    return
-                key = (sid, row.get("generation"), row.get("cwd"))
-                if key != self._pending_resume_key:
-                    self._pending_resume_key = key
-                    self._resume_failures = 0
-                if self._emit_resume_for(row, sid):
-                    self._reg_mtime = mtime
-                    self._pending_resume_key = None
-                    self._resume_failures = 0
-                else:
-                    self._resume_failures += 1
-                    self._next_resume_check = now + min(30.0, 2.0 * (2 ** min(self._resume_failures - 1, 4)))
+                self._sync_registered_resume(now)
+                self._registry_failures = 0
         except (OSError, ValueError, TypeError, sqlite3.Error,
                 subprocess.SubprocessError, store.StoreError):
             if self.agent != "agy":
-                self._resume_failures += 1
-                self._next_resume_check = now + min(30.0, 2.0 * (2 ** min(self._resume_failures - 1, 4)))
+                self._registry_failures += 1
+                self._next_resume_check = now + _retry_delay(self._registry_failures)
 
     def run(self, args):
         for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
