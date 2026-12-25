@@ -1,10 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 19:20:13 +08:00**
+最后更新 **2026-12-25 19:21:37 +08:00**
 
 ## 状态快照
 
-- **2026-12-25 19:20:13 +08:00** 工作区命名、常用置顶、组内排序与卡片动效随本次提交交付，本地 main 从 4281465 快进合并，未推送。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。提交前复测导入、排序、工作区、侧栏、新建和收件箱均通过。
+- **2026-12-25 19:21:37 +08:00** 本地 main 已从 4281465 快进到 e434421，未推送。工作区命名、置顶、排序及卡片动效已合并，合并前后导入、排序、工作区、侧栏、新建和收件箱测试均通过。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。
 
 - **2026-12-25 18:56:39 +08:00** 已热更新工作区排序动效，未提交。接手运行 `node tests/workspace_order.cjs`。`mods/studio/workspace_motion.js` 按固定标题位置预览，松手提交，右键移动和置顶复用原生过渡。示例窗口分帧见 .cache/workspace-motion/final/sheet.png，手势由模拟测试覆盖。临时副本全测通过（log/workspace-motion-full.log），源码及安装版 herdr-app check 通过。4 个文件一致，运行窗口 errors 为空，顺序、标签、终端及焦点未变。备份 ~/.config/herdr-app/backups/studio-install-b7d7c474735d41079bdb084d981262d3。
 
@@ -18,6 +18,10 @@
   - 专项测试、源码两个模块和 .cache/ws-ui 示例界面 herdr-app check 已通过。隐藏工作树的绝对路径触发 tests/test_transfer.py 的敏感目录保护，沙箱还限制进程检查。完整测试在普通临时目录中的源码副本重跑，见 log/workspace-full.log。
 
 - **2026-12-25 17:26:56 +08:00** 分支「工作区排序」基于 4281465。已确认侧栏直接拼接待启动和原生列表，未提供排序。workspaces.js 在有 cwd 时将原生动态标题写入 workspaceRoots，当前分支对话的目录已映射回原仓库，但名称仍显示临时目录。计划单独保存标题来源和 Studio 侧栏顺序，保留原生自定义名与启动路径选择。接手运行 `node tests/workspaces.cjs`。
+
+- **2026-12-25 17:19:11 +08:00** 在临时仓库通过 `mods/studio/agent_branch.py` 的 `prepare` 实测创建并检出 `侧栏优化` 和 `功能/侧栏优化`，均通过。未在项目仓库创建测试分支。
+
+- **2026-12-25 17:10:58 +08:00** 在 `main` 核对本地 `tets`（3402e9b）无独有提交，工作目录干净且无占用。已移除该工作树并用 `git branch -d` 删除本地分支。未创建合并提交，未操作远端。运行 `git worktree list && git branch -avv` 可复核本地仅剩 `main`（4281465），与 `origin/main` 一致。
 
 - **2026-12-25 17:06:21 +08:00** 同分支共享目录随本次本地 main 提交交付，未推送。提交前复测模块导入、分支共享与回收、Shell 分支操作和对话启动均通过。接手运行 `node tests/agent_branches.cjs`。
 
