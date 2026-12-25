@@ -100,15 +100,14 @@ function routeTodo(view,drag,tab,cx,body=false) {
 
 // Commit to browsing or filling once per press. Crossing another row after
 // flipping the deck must never fill a draft.
-export function flipTodo(view,rows,index,step,cx,fromTop=0) {
-  if(!rows.length) return;
-  const leaving=rows[index];
+export function flipTodo(view,rows,index,step,cx) {
+  if(rows.length<2 || view.todoToss) return;
   const i=((index+step)%rows.length+rows.length)%rows.length;
   view.todoPhase=(view.todoPhase||0)+step;
   view.todoIndex=i;
   view.todoTop=rows[i].id;
   view.todoDelete=null;
-  view.todoMotion?.flip?.(leaving,step,fromTop,cx);
+  view.clearTodoPreview?.();
 }
 
 function clearGesture(view,cx) {
@@ -120,10 +119,10 @@ function clearGesture(view,cx) {
 }
 
 export function grabTodo(view,card,e,cx,deck) {
-  if(view.todoBusy || view.todoEdit || view.todoChoice || checking()) return;
-  view.todoMotion?.clearPreview?.();
+  if(view.todoBusy || view.todoEdit || view.todoChoice || view.todoToss || checking()) return;
+  view.clearTodoPreview?.();
   clearGesture(view,cx);
-  view.todoDrag={card,start:e.position,deck,shift:0,zoom:settings().zoom||1,step:0};
+  view.todoDrag={card,start:e.position,deck,shift:0,zoom:settings().zoom||1};
   cx.stop_propagation();
 }
 
@@ -137,15 +136,16 @@ export function watchTodoDrag(view,root) {
     const zoom=drag.zoom;
     if(!drag.browse && Math.hypot(dx,dy)<6*zoom) return;
     const deck=drag.deck;
-    if(deck && !deck.expanded && (drag.browse || drag.card.sent || (deck.rows.length>1 && Math.abs(dy)>Math.abs(dx)))) {
+    // In the collapsed deck only the grip can start a drop. A swipe
+    // released over a terminal must never paste the task.
+    if(deck && !deck.expanded) {
+      if(!drag.browse && Math.abs(dy)>Math.abs(dx)) return;
       drag.browse=true;
       if(deck.rows.length<2) return;
-      const step=Math.round(-dy/(48*zoom));
-      const shift=Math.round((dy/zoom+step*48)/3)*3;
-      if(step===drag.step && shift===drag.shift) return;
-      if(step!==drag.step) flipTodo(view,deck.rows,deck.index+drag.step,step-drag.step,cx,drag.shift);
+      const travel=deck.width+8;
+      const shift=Math.max(-travel,Math.min(travel,Math.round(dx/zoom/3)*3));
+      if(shift===drag.shift) return;
       drag.shift=shift;
-      drag.step=step;
       cx.notify();
       return;
     }
@@ -159,7 +159,13 @@ export function watchTodoDrag(view,root) {
     const drag=view.todoDrag;
     if(!drag || drag.released) return;
     if(!drag.token) {
-      if(drag.browse) view.todoSkipClick=Date.now()+100;
+      if(drag.browse) {
+        view.todoSkipClick=Date.now()+100;
+        const {rows,index,width}=drag.deck;
+        if(Math.abs(drag.shift)>=Math.min(55,width*0.22)) {
+          flipTodo(view,rows,index,-Math.sign(drag.shift),cx);
+        }
+      }
       return clearGesture(view,cx);
     }
     // Both observers see this release. Resolve only after the title has

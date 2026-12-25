@@ -3,8 +3,6 @@ import { v_flex, Popup } from "gpui-base";
 import { settings } from "herdr";
 
 const previewDelay=320;
-const deckBaseHeight=49;
-const layerOffset=7;
 
 // Keep enough room for the workspace tree when it has many entries while
 // letting the todo stack expand freely when the sidebar has spare space.
@@ -27,186 +25,218 @@ export function clearTodoPreview(view) {
   view.todoPreview=null;
 }
 
-// Insert soft break points inside long uninterrupted ASCII runs (URLs, IDs)
-// so wrapped hover previews never stretch past their card width.
+function closePreviewSoon(view,key,cx) {
+  if(view.todoHoverTarget!==key && view.todoPreview!==key) return;
+  view.todoHoverTimer?.cancel?.();
+  if(!view.todoPreview) return clearTodoPreview(view);
+  // Leave enough time to cross onto the scrollable preview.
+  view.todoHoverTimer=cx.timer.after(140,cx=>{
+    if(!view.closed && view.todoPreview===key) {clearTodoPreview(view);cx.notify();}
+  });
+}
+
+// Let the native font choose line breaks. Add soft breaks for long tokens
+// without altering the saved task or splitting a Unicode code point.
+const previewWidth=202, lineHeight=18, visibleLines=7;
 export function wrapPreviewText(text) {
-  return String(text||"").replace(/[^\s\u4e00-\u9fff]{24,}/g,token=>token.replace(/(.{20})/g,"$1\u200b"));
+  return text.replace(/[^\s\u3000-\u9fff]{15,}/gu,word=>
+    word.replace(/(.{14})(?=.)/gu,"$1\u200b"));
 }
 
 export function bindTodoHover(view,el,key,enabled) {
   return el.on_hover((inside,cx)=>{
-    if(inside && enabled && !view.todoDrag && !view.todoBusy && !view.todoEdit && !view.todoDelete) {
-      view.todoHoverTimer?.cancel?.();
-      view.todoHoverTarget=key;
-      view.todoHoverTimer=cx.timer.after(previewDelay,cx=>{
-        if(!view.closed && view.todoHoverTarget===key && !view.todoDrag && !view.todoEdit && !view.todoDelete) {
-          view.todoPreview=key;
-          cx.notify();
-        }
-      });
-      return;
-    }
-    if(!inside && (view.todoHoverTarget===key || view.todoPreview===key)) {
-      clearTodoPreview(view);
-      cx.notify();
-    }
+    if(!inside) return closePreviewSoon(view,key,cx);
+    if(!enabled || view.todoDrag || view.todoBusy || view.todoEdit || view.todoDelete || view.todoToss) return;
+    view.todoHoverTimer?.cancel?.();
+    if(view.todoPreview===key) return;
+    if(view.todoPreview) {clearTodoPreview(view);cx.notify();}
+    view.todoHoverTarget=key;
+    view.todoHoverTimer=cx.timer.after(previewDelay,cx=>{
+      if(!view.closed && view.todoHoverTarget===key && !view.todoDrag && !view.todoEdit && !view.todoDelete) {
+        view.todoPreview=key;
+        cx.notify();
+      }
+    });
   });
 }
 
-export function todoPreview(view,card,trigger,hint,t,enabled) {
-  const show=enabled && view.todoPreview===card.id && !view.todoDrag &&
-    !view.todoBusy && !view.todoEdit && view.todoDelete!==card;
-  return Popup.new("todo-preview-"+card.id,trigger).flex_1().min_w(0).h_full().anchor("bottom_left")
-    .when(show,x=>x.content(v_flex().id("todo-preview-card-"+card.id)
-      .w(248).max_w(260).max_h(260).overflow_hidden().p(10).gap(6)
-      .rounded(10).bg(t.popover||t.surface).border_1().border_color(t.border).shadow_md()
-      .child(div().id("todo-preview-text-"+card.id).w_full().min_w(0).max_h(208)
-        .overflow_y_scrollbar().whitespace_normal().text_size(12.5).line_height(18)
-        .text_color(t.foreground).child(wrapPreviewText(card.text)))
-      .child(div().w_full().min_w(0).whitespace_normal().text_size(11).line_height(15)
-        .text_color(t.muted).child(hint))));
-}
-
-function cancelTimers(timers) {
-  if(!Array.isArray(timers)) return;
-  for(const timer of timers) timer?.cancel?.();
-}
-
-export function triggerFlip(view,leavingCard,dir,fromTop,cx) {
-  clearTodoPreview(view);
-  cancelTimers(view.todoFlipTimers);
-  const seq=(view.todoFlipSeq||0)+1;
-  view.todoFlipSeq=seq;
-  view.todoFlip={card:leavingCard,id:leavingCard?.id,dir:dir>=0?1:-1,fromTop:fromTop||0,seq,active:false};
-  if(!cx?.timer) {view.todoFlipTimers=[];return;}
-  view.todoFlipTimers=[
-    cx.timer.after(16,cx=>{
-      if(!view.closed && view.todoFlip?.seq===seq) {view.todoFlip.active=true;cx.notify();}
-    }),
-    cx.timer.after(240,cx=>{
-      if(!view.closed && view.todoFlip?.seq===seq) {view.todoFlip=null;cx.notify();}
-    }),
-  ];
+export function todoPreview(view,card,trigger,t) {
+  const popup=Popup.new("todo-preview-"+card.id,trigger).flex_1().min_w(0).h_full().anchor("bottom_left");
+  if(view.todoPreview!==card.id || view.todoDrag || view.todoBusy || view.todoEdit ||
+     view.todoDelete || view.todoToss) return popup;
+  const text=card.sent && card.to?"已填入 "+card.to+"\n"+card.text:card.text;
+  const width=Math.min(previewWidth,Math.max(72,Array.from(text).length*13+6));
+  const body=v_flex().id("todo-preview-text-"+card.id).w(width+6).max_h(visibleLines*lineHeight).flex_none()
+    .overflow_y_scrollbar()
+    .child(div().w(width).flex_none().whitespace_normal().text_size(12.5).line_height(lineHeight+"px")
+      .text_color(t.foreground).child(wrapPreviewText(text)));
+  return popup.content(v_flex().id("todo-preview-card-"+card.id)
+    .w(width+26).max_h(visibleLines*lineHeight+18).px(9).py(8).rounded(9).border_1()
+    .bg(t.popover||t.surface).border_color(t.border).shadow_md()
+    .on_hover((inside,cx)=>{
+      if(inside) view.todoHoverTimer?.cancel?.();
+      else closePreviewSoon(view,card.id,cx);
+    }).child(body));
 }
 
 export function triggerToss(view,card,index,cx) {
   clearTodoPreview(view);
-  cancelTimers(view.todoTossTimers);
-  const seq=(view.todoTossSeq||0)+1;
-  view.todoTossSeq=seq;
-  view.todoToss={card,id:card.id,index,seq,thrown:false,collapse:false};
-  if(!cx?.timer) {view.todoTossTimers=[];return;}
-  view.todoTossTimers=[
-    cx.timer.after(16,cx=>{
-      if(!view.closed && view.todoToss?.seq===seq) {view.todoToss.thrown=true;cx.notify();}
-    }),
-    cx.timer.after(150,cx=>{
-      if(!view.closed && view.todoToss?.seq===seq) {view.todoToss.collapse=true;cx.notify();}
-    }),
-    cx.timer.after(340,cx=>{
-      if(!view.closed && view.todoToss?.seq===seq) {view.todoToss=null;cx.notify();}
-    }),
-  ];
+  const toss={card,id:card.id,index,seq:(view.todoTossSeq||0)+1,thrown:false,collapse:false};
+  view.todoTossSeq=toss.seq;
+  view.todoToss=toss;
+  for(const [ms,key] of [[30,"thrown"],[245,"collapse"],[425,"done"]]) {
+    cx.timer.after(ms,cx=>{
+      if(view.closed || view.todoToss!==toss) return;
+      if(key==="done") view.todoToss=null;
+      else toss[key]=true;
+      cx.notify();
+    });
+  }
 }
 
 function deckWidth(view) {
   return view.todoDeckWidth||Math.max(160,(view.sideWidth||218)-14);
 }
 
-function tossOverlay(toss,width,renderCard) {
-  const slide={duration:220,easing:"ease-in"};
-  const fade={duration:195,easing:"ease-in"};
-  return div().id("todo-toss-"+toss.seq).absolute()
-    .left(toss.thrown?width+48:0).top(toss.thrown?14:0).w(width)
-    .opacity(toss.thrown?0:1)
-    .transition("left",slide).transition("top",slide).transition("opacity",fade)
-    .child(renderCard(toss.card,null,0));
+function tossOverlay(toss,width,renderCard,travel=width) {
+  return div().id("todo-toss-"+toss.seq).absolute().top(0).left(toss.thrown?travel+8:0).w(width)
+    .transition("left",{duration:210,easing:"ease-in-out"})
+    .child(renderCard(toss.card,null));
 }
 
-export function todoTossRow(view,toss,t,renderCard) {
-  const width=deckWidth(view);
+// Native scroll and horizontal clipping also mask shadows below the last
+// row. Reserve the entire blur in both layouts, including during the fold.
+export const listShadowInset=3;
+export const shadowSides=6;
+export const shadowSpace=16;
+export const listTop=2;
+const cardHeight=47,rowStep=52;
+
+export function todoTossRow(view,toss,renderCard) {
+  const width=deckWidth(view)-2*listShadowInset;
   return div().id("todo-toss-slot-"+toss.seq).relative().w_full()
-    .h(toss.collapse?0:47).flex_none()
-    .transition("height",{duration:170,easing:"ease-out"})
+    .h(toss.collapse?0:47).flex_none().transition("height",{duration:170,easing:"ease-out"})
     .child(tossOverlay(toss,width,renderCard));
+}
+
+export const deckHeight=count=>count>0?cardHeight+shadowSpace:0;
+
+function backCount(count) {
+  return Math.min(2,Math.max(0,count-1));
+}
+
+const edge=8;
+
+// One extra card waits completely under the stack. Its right edge starts
+// inside the front face, so the exposed rims recede before it emerges.
+const foldMs=380;
+const clamp=value=>Math.max(0,Math.min(1,value));
+function deckLayer(card,slot,layout,content) {
+  const {phase,shift,width,backs,dragging,fold,open,t}=layout;
+  const position=slot+shift;
+  const depth=Math.max(0,Math.min(backs,position));
+  const hidden=clamp(position-backs);
+  const inset=Math.round(2.5*depth);
+  const face=width-backs*edge;
+  const left=position<0?position*(face+8):depth*20-hidden*14;
+  const span=face-depth*12-hidden*28;
+  const id="todo-stack-"+(phase+slot)+"-"+card.id;
+  const slide=fold?{duration:foldMs,easing:"ease-in-out"}:
+    {duration:dragging?25:position>backs?150:285,easing:dragging?"ease-out":"ease-in-out"};
+  let align=slide;
+  if(fold && open) align={duration:245,delay:Math.min(5,slot)*26,easing:"ease-in-out"};
+  else if(!fold && !dragging && slot===backs && backs) {
+    align={duration:250,delay:55,easing:"ease-in-out"};
+  }
+  const layer=div().id(id).absolute().rounded(9).overflow_hidden()
+    .when(open || hidden===0,x=>x.shadow_md()).when(!open && hidden>0,x=>x.shadow_sm())
+    .left(open?listShadowInset:Math.round(left)).w(open?width-2*listShadowInset:Math.round(span))
+    .top(open?listTop+slot*rowStep:inset).h(open?cardHeight:cardHeight-2*inset)
+    .transition("left",align).transition("width",align)
+    .transition("top",slide).transition("height",slide);
+  // Only the tint changes opacity. The actual title and controls stay
+  // painted while the card in front uncovers them.
+  return layer.child(content).child(div().id(id+"-shade").absolute().top(0).left(0)
+    .size_full().rounded(9).bg(t.accent).opacity(open?0:depth*0.13+0.4*clamp(depth-1))
+    .transition("opacity",align));
 }
 
 export function todoDeck(view,rows,index,t,renderCard,onWheelFlip) {
   const width=deckWidth(view);
-  const depth=rows.length?Math.min(2,rows.length-1):0;
-  const drag=view.todoDrag;
-  const flip=view.todoFlip;
-  const toss=view.todoToss;
-  const shift=drag?.browse && rows.length>1?(drag.shift||0):0;
-  const pull=shift<0?Math.min(1,-shift/48):0;
-  const push=shift>0?Math.min(12,shift*0.25):0;
-  const spring=drag?.browse?{response:90,damping:0.95}:{response:260,damping:0.84};
-  const fade={duration:drag?.browse?60:190,easing:"ease-out"};
-
-  const deck=div().relative().id("todo-deck").h(deckBaseHeight+depth*layerOffset).flex_none().w_full()
+  const drag=view.todoDrag,toss=view.todoToss;
+  const phase=view.todoPhase||0,fold=view.todoFold;
+  const count=rows.length+(toss && !toss.collapse?1:0);
+  const backs=backCount(rows.length);
+  const faceWidth=width-backs*edge;
+  const shift=drag?.browse?drag.shift/(faceWidth+8):0;
+  const open=fold?.open;
+  const layout={phase,shift,width,backs,dragging:!!drag?.browse,fold,open,t};
+  const deck=div().relative().id("todo-deck").flex_none().w_full()
+    .when(!fold,x=>x.h(deckHeight(count)))
+    .when(!!fold,x=>x.h_full())
     .on_size_change((size,cx)=>{
       const w=Math.round(size.width/(settings().zoom||1));
       if(w>0 && w!==view.todoDeckWidth) {view.todoDeckWidth=w;cx.notify();}
     })
     .on_scroll_wheel((e,cx)=>{
-      if(view.todoBusy || view.todoDrag || rows.length<2) return;
+      if(fold || view.todoBusy || view.todoDrag || view.todoToss || rows.length<2) return;
+      const {x=0,y=0}=e.delta;
+      const delta=Math.abs(x)>Math.abs(y)?x:y;
+      if(!delta) return;
       const now=Date.now();
-      if(!view.wheelTime || now-view.wheelTime>220 || e.touch_phase==="started") view.wheelAmount=0;
-      view.wheelAmount-=e.delta.y;
+      if(!view.wheelTime || now-view.wheelTime>220 || e.touch_phase==="started" ||
+        view.wheelAmount*delta>0) view.wheelAmount=0;
+      view.wheelAmount-=delta/(settings().zoom||1);
       view.wheelTime=now;
-      if(Math.abs(view.wheelAmount)>=28 && !(view.nextWheel>now)) {
+      if(Math.abs(view.wheelAmount)>=28 && (!(view.nextWheel>now) || e.touch_phase==="started")) {
         onWheelFlip(Math.sign(view.wheelAmount),cx);
-        view.nextWheel=now+105;
+        view.nextWheel=now+205;
         view.wheelAmount=0;
         cx.notify();
       }
       cx.stop_propagation();
     });
 
-  // Paint back cards first so the active card sits on top with real depth.
-  if(rows.length) {
-    for(let layer=depth;layer>=0;layer--) {
-      const card=rows[(index+layer)%rows.length];
-      let top,left,w,opacity;
-      if(layer===0) {
-        if(flip && flip.dir<0 && !flip.active) {
-          top=-24;left=-18;w=Math.max(120,width-14);opacity=0;
-        } else if(drag?.browse && shift<0) {
-          top=Math.round(shift*0.72);left=Math.round(pull*18);
-          w=Math.max(120,width-Math.round(pull*12));
-          opacity=Math.max(0.28,1-pull*0.62);
-        } else {
-          top=Math.round(push);left=0;w=width;opacity=1;
-        }
-      } else {
-        const pos=Math.max(0,layer-pull);
-        top=Math.round(pos*layerOffset+push*0.6);
-        left=Math.round(pos*layerOffset);
-        w=Math.max(120,width-Math.round(pos*14));
-        opacity=layer===1?0.86+pull*0.14:0.64+pull*0.22;
-        if(flip?.dir>0 && flip.id===card.id && !flip.active) opacity=0.35;
-      }
-      deck.child(div().id("todo-stack-"+card.id).absolute()
-        .top(top).left(left).w(w).opacity(opacity)
-        .spring("top",spring).spring("left",spring).spring("width",spring)
-        .transition("opacity",fade)
-        .child(renderCard(card,layer===0?{rows,index,expanded:false}:null,layer)));
-    }
+  // Keep the same keys and back-to-front paint order through the entire
+  // transition. Only create extra rows that can fit the expanded viewport.
+  const last=fold?Math.min(rows.length-1,Math.ceil(fold.height/rowStep)-1):backs?backs+1:0;
+  for(let k=last;rows.length && k>=(!fold && backs?-1:0);k--) {
+    const card=rows[(index+k+rows.length)%rows.length];
+    const active=!fold && k===0?{rows,index,expanded:false,width:faceWidth}:null;
+    deck.child(deckLayer(card,k,layout,renderCard(card,active,true)));
   }
-
-  if(flip && flip.dir>0 && flip.card) {
-    const fly={duration:205,easing:"ease-out"};
-    const flyFade={duration:185,easing:"ease-out"};
-    deck.child(div().id("todo-flip-"+flip.seq).absolute()
-      .top(flip.active?-28:Math.round(flip.fromTop*0.72))
-      .left(flip.active?46:0)
-      .w(flip.active?Math.max(120,width-18):width)
-      .opacity(flip.active?0:1)
-      .transition("top",fly).transition("left",fly).transition("width",fly)
-      .transition("opacity",flyFade)
-      .child(renderCard(flip.card,null,0)));
+  if(toss && !toss.collapse) {
+    deck.child(tossOverlay(toss,width-backCount(count)*edge,renderCard,width));
   }
+  // Clip outgoing cards at the sidebar edge, outside the shadow's blur.
+  return div().absolute().left(-shadowSides).right(-shadowSides).top(0).bottom(0)
+    .px(shadowSides).overflow_hidden().child(deck);
+}
 
-  if(toss) deck.child(tossOverlay(toss,width,renderCard));
-  return deck;
+// Keep the deck mounted until all its cards reach their list bounds.
+// The scrollable list takes over at exactly those positions.
+export function toggleTodoDeck(view,first,cx) {
+  const opening=!view.todoExpanded;
+  view.todoExpanded=opening;
+  view.todoFirst=opening?first.id:null;
+  view.todoDelete=view.todoToss=null;
+  const n=view.todoLists.pending.length;
+  const height=Math.min(listTop+cardHeight+(n-1)*rowStep+shadowSpace,todoBudget(view).maxBody);
+  const fold={open:view.todoFold?.open??!opening,height};
+  view.todoFold=fold;
+  cx.timer.after(24,cx=>{
+    if(view.closed || view.todoFold!==fold) return;
+    fold.open=opening;
+    cx.notify();
+    cx.timer.after(foldMs+30,cx=>{
+      if(view.closed || view.todoFold!==fold) return;
+      view.todoFold=null;
+      cx.notify();
+    });
+  });
+}
+
+export function panelMotion(view) {
+  if(view.todoFold) return {duration:foldMs,easing:"ease-in-out"};
+  return {duration:view.todoDrag?.browse?0:view.todoToss?170:220,easing:"ease-out"};
 }

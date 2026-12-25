@@ -266,6 +266,7 @@ export default class Studio extends View {
     this.gitTimer?.cancel();
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
+    this.todoExpiry?.cancel();
     this.todoPanel?.release();
     this.todoInput?.release();
     this.todoFocus?.release();

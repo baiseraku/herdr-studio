@@ -1,8 +1,28 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 12:12:00 +08:00**
+最后更新 **2026-12-25 14:40:53 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 14:40:53 +08:00** 待办卡片修复随本次 main 提交交付。操作说明见 [TODOS.md](TODOS.md)，复测运行 `node tests/todos.cjs`。完整测试见本机 log/todo-flow-tests.log，提交前导入、待办与侧栏测试再次通过。
+
+- **2026-12-25 14:30:22 +08:00** 本地 main（2deab0e）的待办动画与阴影修复已热装，未提交或推送。接手运行 `node tests/todos.cjs`。
+  - `mods/studio/todo_motion.js` 在卡堆背后预置下一张卡。横滑时右侧卡边先缩进，再从背后露出。展开与收起复用原有卡片和图层顺序，位置与尺寸连续变化，正文全程保留。`todos.js` 删除时让后卡沿用原位置标识。卡堆、展开列表和历史列表均在底部预留 16px，左右裁剪范围各向外扩 6px。
+  - 完整测试通过，见 log/todo-flow-tests.log。独立 Herdr 窗口示例数据的横滑和展开逐帧对照见 .cache/todo-stack/soft-shadow/proof.png，两张卡片测试见 .cache/todo-stack/pair-final/turns.png。两个脚本与安装版已比对一致，源码与安装版的 herdr-app check 均通过，运行状态 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-babfb30d628d404e83dacf69e7ea9d34。
+
+- **2026-12-25 14:15:36 +08:00** 本地 main（2deab0e）待办已改用右侧叠放、横向翻卡和逐张展开，已热装，未提交或推送。接手运行 `node tests/todos.cjs`。使用方式见 [TODOS.md](TODOS.md)。
+  - `mods/studio/todo_motion.js` 让后卡从右侧逐层露出，每层有阴影。点击标题后当前卡片先上移，后卡从右侧 20px 处依次滑入跟随。`todos.js` 按当前卡片轮转展开顺序，不改本地存储顺序。`todo_drop.js` 将收起状态的正文左右拖动用于翻卡，六点把手用于拖入对话，避免翻卡误填。滚轮、触控板横滑和标题箭头均可切换。
+  - 完整测试通过，见 log/todo-horizontal-tests.log。独立 Herdr 实窗用示例数据验证横滑、展开和侧滑删除，见 .cache/todo-stack/stagger/swipes.png 与 reverse.png。手势分流、短滑回弹、拖放填入经模拟验证，未向用户对话粘贴。三个脚本与安装版逐一比对一致，源码与安装版 herdr-app check 通过，运行时 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-742aa24040af494c9ee5e696ecce7307。
+
+- **2026-12-25 13:10:50 +08:00** 本地 main 的待办卡堆改为仅下方露出两张左右倾斜的后卡，每一层、编辑器和列表卡片均有阴影。已热装，未提交。接手运行 `node tests/todos.cjs`。
+  - `mods/studio/todo_motion.js` 使用 GPUI PathBuilder 旋转后卡轮廓并复用路径，翻页只从下方进出。`todos.js` 为展开列表与历史预留阴影空间。待办、侧栏、图标和导入测试均通过，独立 Herdr 窗口的正反翻页、删除和历史预览采样见 .cache/todo-stack/angled/sheet.png。
+  - 安装前后 herdr-app check 通过，两个脚本逐一比对一致，运行时 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-ae23bc3c0ca74fd588e3f9f561e0825d。
+
+- **2026-12-25 12:36:15 +08:00** 本地 main（2deab0e）已修复待办动画、悬停预览和历史，已热装，未提交或推送。接手运行 `node tests/todos.cjs`，操作说明见 [TODOS.md](TODOS.md)。
+  - `mods/studio/todo_motion.js` 以连续位置保持卡片身份，滚动时上下交叠，删除或成功填入后水平滑出再收起空位。预览行高使用 18px，数值会被 GPUI 解释为倍数。短预览随内容收窄，长预览最多 7 行，可滚动。
+  - `todos.js` 在加号左侧提供历史入口，兼容旧的填入记录，手动删除也进入历史。从归档起计 7 天，启动和运行中均清理。旧版本已直接删除的内容无法回填。
+  - `bash tests/run.sh` 通过，见 log/todo-stack-tests.log。独立 Herdr 窗口使用示例数据触发预览、正反翻页、删除与到期清理，见 .cache/todo-stack/final/sheet.png。拖放填入使用模拟测试，未操作真实对话。源码与安装版 herdr-app check 通过，status 的 errors 为空。
+  - 通过 install.deploy 仅热更新 main.js、todo_drop.js、todo_motion.js、todos.js，已逐一比对。备份在 ~/.config/herdr-app/backups/studio-install-7490271916384f53a56b9fdb1e4f7f4b。
 
 - **2026-12-25 12:12:00 +08:00** 分支 `feat/todo-cards`（基于 `main` `f4a5092`，worktree `herdr-studio-todo-cards`）完成待办卡片改造，未安装、未合并、未推送：
   1. 新增 `mods/studio/todo_motion.js`：真实堆叠卡片 + `spring` 景深上浮/下沉 + 翻页顶卡抽飞离场；`Popup` 限宽换行悬停预览（长 ASCII 串插入 `\u200b` 折行）；侧边抛飞 `ease-in` 删除动画与展开态 `47→0` 槽位收拢；`todoBudget()` 动态计算工作区与待办高度比例。

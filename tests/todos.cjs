@@ -99,6 +99,11 @@ async function main() {
   assert.deepEqual([get("todo-panel").px,title.h,title.px,title.gap,title.rounded],[5,35,6,4,7]);
   assert.equal(title.hover(el()).props.bg,"#dce4ef");
   assert.equal(get("todo-add").size,27);
+  assert.equal(title.children.at(-2).props.id,"todo-history");
+  assert.equal(title.children.at(-1).props.id,"todo-add");
+  click("todo-history");
+  assert(nodes.has("todo-history-empty"));
+  click("todo-history");
 
   // Taller editor, cmd-enter save, Enter newline.
   click("todo-add");
@@ -127,43 +132,62 @@ async function main() {
   }
   await flush();
 
-  // Default collapsed stack shows 1 front card + 2 depth layers with spring motion.
+  // Every face shares a horizontal centreline. Only the right rims show.
   v={};api.initTodos(v,cx);render();
-  assert.equal(v.todos.length,3);
   const [first,second,third]=v.todos,body="todo-body-"+first.id;
-  assert.equal(get("todo-deck").h,63);
+  const grip="todo-grip-"+first.id;
+  const layer=(slot,card)=>get("todo-stack-"+slot+"-"+card.id);
+  const deck=()=>get("todo-deck").children.map(x=>x.props);
+  const edge=item=>item.left+item.w;
+  const settled=()=>{
+    const [waiting,far,near,front,previous]=deck();
+    assert.deepEqual([edge(far),edge(near),edge(front)],[204,196,188]);
+    assert(edge(waiting)<edge(front) && edge(previous)<0);
+    for(const item of [far,near,front]) {
+      assert.equal(item.h+2*item.top,47);
+      assert(item.leftMotion && item.widthMotion && "shadow_md" in item);
+      assert(item.children[0].props.children.length>0);
+    }
+    assert(get("todo-deck").h-front.h>=16);
+  };
   assert(!nodes.has("todo-list"));
-  for(const c of [first,second,third]) {
-    const stack=get("todo-stack-"+c.id);
-    assert(stack.topSpring && stack.leftSpring && stack.widthSpring && stack.opacityMotion);
-  }
-  assert.equal(get("todo-stack-"+first.id).top,0);
-  assert(get("todo-stack-"+second.id).top>0 && get("todo-stack-"+third.id).top>get("todo-stack-"+second.id).top);
-
-  // Flip spawns a top flying layer, animates it away, then cleans up.
+  settled();
+  const waiting=deck()[0];
+  const near=layer(1,second);
   click("todo-page-1");
   assert.equal(v.todoTop,second.id);
-  const flipSeq=v.todoFlip.seq;
-  assert.equal(get("todo-flip-"+flipSeq).opacity,1);
-  assert.equal(get("todo-flip-"+flipSeq).left,0);
-  await flush(20);
-  assert.equal(get("todo-flip-"+flipSeq).opacity,0);
-  assert(get("todo-flip-"+flipSeq).left>0 && get("todo-flip-"+flipSeq).top<0);
-  await flush(300);
-  assert(!nodes.has("todo-flip-"+flipSeq));
+  assert(layer(0,first).left<0 && layer(1,second).left===0);
+  assert(near.w<layer(1,second).w);
+  assert.equal(deck()[1].id,waiting.id);
+  assert(deck()[1].leftMotion.delay>0);
+  settled();
   click("todo-page--1");
-  await flush(300);
+  assert.equal(layer(0,first).left,0);
+  assert.equal(edge(layer(1,second)),196);
+  const wheel=x=>{get("todo-deck").on_scroll_wheel({delta:{x,y:2},touch_phase:"started"},cx);render();};
+  wheel(40);
+  assert.equal(v.todoTop,third.id);
+  wheel(-40);
   assert.equal(v.todoTop,first.id);
+  settled();
 
   // Wrapped hover preview popup (no native tooltip, breaks long tokens).
   assert.equal(get(body).tooltip,undefined);
   get(body).on_hover(true,cx);
   await flush(350);
   const previewCard=get("todo-preview-card-"+first.id);
-  assert(previewCard.max_w<=260 && previewCard.w<=260);
-  assert("whitespace_normal" in get("todo-preview-text-"+first.id));
+  assert(previewCard.max_h<=144 && previewCard.w<=228);
+  const textBlock=get("todo-preview-text-"+first.id);
+  assert("overflow_y_scrollbar" in textBlock);
+  assert("whitespace_normal" in textBlock.children[0].props);
+  assert.equal(textBlock.children[0].props.line_height,"18px");
   assert(api.wrapPreviewText(longUrl).includes("\u200b"));
-  get(body).on_hover(false,cx);render();
+  get(body).on_hover(false,cx);
+  previewCard.on_hover(true,cx);
+  await flush(150);
+  assert(nodes.has("todo-preview-card-"+first.id));
+  previewCard.on_hover(false,cx);
+  await flush(150);
   assert(!nodes.has("todo-preview-card-"+first.id));
   // Starting a drag clears preview immediately.
   get(body).on_hover(true,cx);
@@ -175,10 +199,35 @@ async function main() {
 
   // Expand all todos, verify dynamic height & in-place taller editing, then collapse.
   v.sidebarMainHeight=600;v.workspaceNaturalHeight=120;render();
+  wheel(-40);
+  const faces=deck().slice(1,4).map(x=>x.id);
   click("todo-title");
   assert.equal(v.todoExpanded,true);
+  assert.deepEqual(deck().map(x=>x.id),faces);
+  assert.deepEqual(deck().map(edge),[204,196,188]);
+  await flush(30);
+  assert.deepEqual(deck().map(x=>x.id),faces);
+  assert.deepEqual(deck().map(x=>x.top),[106,54,2]);
+  assert(deck().every(x=>x.opacity===undefined && x.left===3 && x.w===198));
+  assert(deck()[0].leftMotion.delay>deck()[1].leftMotion.delay);
+  assert.equal(get("todo-body-wrap").h,169);
+  const finishFold=async()=>{await flush(30);await flush(450);};
+  await finishFold();
+  const list=()=>get("todo-list").children.map(x=>x.props);
+  assert(get("todo-list").pb>=16);
+  assert.deepEqual(list().map(x=>x.id),[second,third,first].map(c=>"todo-"+c.id));
+  click("todo-title");assert.equal(v.todoTop,second.id);
+  assert.deepEqual(deck().map(x=>x.top),[106,54,2]);
+  await finishFold();
+  wheel(40);
+  click("todo-title");
+  click("todo-title");
+  await finishFold();
+  assert(!nodes.has("todo-list"));
+  click("todo-title");
+  await finishFold();
   assert(nodes.has("todo-list"));
-  for(const c of [first,second,third]) assert(nodes.has("todo-"+c.id));
+  for(const c of [first,second,third]) assert("shadow_md" in get("todo-"+c.id));
   const expandedH=get("todo-body-wrap").h;
   assert(expandedH>140);
   click("todo-body-"+second.id);
@@ -193,21 +242,27 @@ async function main() {
   assert.equal(calls.length,0);
   // Expanded toss animates sideways then collapses slot height to 0.
   click("todo-delete-"+second.id);click("todo-remove");
-  assert.equal(v.todos.length,2);
+  assert.equal(v.todos.filter(c=>!c.sent).length,2);
+  assert.equal(v.todos[0].deleted,true);
+  assert.equal(v.todos[0].id,second.id);
   const expToss=v.todoToss.seq;
   assert.equal(get("todo-toss-slot-"+expToss).h,47);
-  await flush(20);
-  assert(get("todo-toss-"+expToss).left>0 && get("todo-toss-"+expToss).top>0);
-  assert.equal(get("todo-toss-"+expToss).opacity,0);
-  assert.equal(get("todo-toss-"+expToss).leftMotion.easing,"ease-in");
-  await flush(200);
+  assert.equal(get("todo-toss-"+expToss).left,0);
+  await flush(40);
+  assert(get("todo-toss-"+expToss).left>204);
+  assert.equal(get("todo-toss-"+expToss).top,0);
+  assert.equal(get("todo-toss-"+expToss).opacityMotion,undefined);
+  assert.equal(get("todo-toss-"+expToss).leftMotion.easing,"ease-in-out");
+  await flush(250);
   assert.equal(get("todo-toss-slot-"+expToss).h,0);
-  await flush(400);
+  await flush(450);
   assert(!nodes.has("todo-toss-slot-"+expToss));
   // Collapse back to stacked deck.
   click("todo-title");
   assert.equal(v.todoExpanded,false);
   assert(nodes.has("todo-deck"));
+  await finishFold();
+  assert.deepEqual(deck().slice(1,3).map(edge),[204,196]);
 
   // Wheel flip & 1000-move drag throttling.
   get("todo-deck").on_scroll_wheel({delta:{y:-40},touch_phase:"started"},cx);render();
@@ -217,36 +272,46 @@ async function main() {
   await flush(300);
   const start=renders;
   down(body);
-  for(let i=0;i<1000;i++) move(0,-i/10);
+  for(let i=0;i<1000;i++) move(-i/10,0);
   assert(renders-start<=35);
   console.log("1000 moves, "+(renders-start)+" panel invalidations, "+reads+" pane reads");
   assert.equal(reads,0);assert.equal(v.todoTop,first.id);
-  move(0,-45);render();assert.equal(v.todoTop,third.id);
-  move(0,0);render();assert.equal(v.todoTop,first.id);
+  render();
+  assert(deck().some(x=>x.left===-99 && x.top===0));
+  assert(Math.max(...deck().map(edge))<204);
+  await up(480,350,true);
+  assert.equal(v.todoTop,third.id);
+  down("todo-body-"+third.id);move(55,1);
+  await up(480,350);
+  assert.equal(v.todoTop,first.id);
+  down(body);move(-14,0);
   await up(480,350,true);
   await flush(300);
   assert.equal(calls.length,0);
 
+  assert.equal(v.todoTop,first.id);assert.equal(reads,0);
+
   // Guarded fill failures keep the original pending card intact.
-  down(body);for(let i=1;i<=500;i++) move(i,0);
+  down(grip);for(let i=1;i<=500;i++) move(i,0);
   assert.equal(reads,1);
   await up(450,780);
   assert.equal(calls.length,0);
-  down(body);move(50,0);tab="b";await up(480,300);tab="a";
-  down(body);move(50,0);created++;await up(480,300);
-  down(body);move(50,0);busy=true;await up(480,300);busy=false;
+  down(grip);move(50,0);tab="b";await up(480,300);tab="a";
+  down(grip);move(50,0);created++;await up(480,300);
+  down(grip);move(50,0);busy=true;await up(480,300);busy=false;
   shared.set("studio.agentSleep",{t1:{sleeping:true,created}});
-  down(body);move(50,0);await up(480,300);
+  down(grip);move(50,0);await up(480,300);
   shared.clear();
   assert.equal(calls.length,0);
-  split=true;down(body);move(50,0);await up(480,300);
+  split=true;down(grip);move(50,0);await up(480,300);
   assert.equal(v.todoChoice.list.length,2);click("todo-dismiss");split=false;
   assert.equal(calls.length,0);
   const snapshot=storage.get("studio.todos.v1");
-  switchAway=true;down(body);move(50,0);await up(480,300);
+  switchAway=true;down(grip);move(50,0);await up(480,300);
   assert.equal(draft,"existing ");assert.equal(clip,"previous");assert.equal(operations.length,0);
   assert.equal(storage.get("studio.todos.v1"),snapshot);
 
+  const promoted=deck()[1].id;
   // Successful drop pastes without submit, restores clipboard, and archives to history.
   switchAway=false;down("todo-grip-"+first.id);move(0,-80);await up(90,150,true);
   assert.deepEqual(operations,[["pane.focus",{pane:"p1"}],["terminal.paste",undefined]]);
@@ -255,17 +320,27 @@ async function main() {
   const archived=v.todos.find(c=>c.id===first.id);
   assert(archived && typeof archived.sent==="number" && archived.to==="demo");
   assert(v.todoToss && v.todoToss.id===first.id);
-  await flush(400);
+  assert.equal(deck()[0].id,promoted);
+  await flush(450);
 
   // Clipboard race preserved while still archiving the filled card.
   copyDuringPaste=true;
-  down("todo-body-"+third.id);move(60,0);await up(480,300);
+  down("todo-grip-"+third.id);move(60,0);await up(480,300);
   assert.equal(clip,"new copy");assert.equal(operations.length,3);
   assert.equal(v.todos.filter(c=>!c.sent).length,0);
-  assert.equal(v.todos.filter(c=>c.sent).length,2);
+  assert.equal(v.todos.filter(c=>c.sent).length,3);
+  click("todo-history");
+  assert(nodes.has("todo-"+second.id) && nodes.has("todo-"+first.id));
+  assert.equal(get("todo-list").children.length,3);
+  assert("shadow_md" in get("todo-"+first.id));
+  assert.equal(v.todos.filter(c=>c.deleted).length,1);
+  get("todo-body-"+first.id).on_hover(true,cx);
+  await flush(350);
+  assert(get("todo-preview-text-"+first.id).children[0].props.child.includes("已填入 demo"));
+  click("todo-history");
   assert.deepEqual(calls,Array(3).fill(["--json","get","t1"]));
   assert(!/["'](?:send|keys|terminal[.]send_key)["']/.test(source.split("function fillTodo")[1].split("function routeTodo")[0]));
-  await flush(400);
+  await flush(450);
 
   // 7-day auto expiry on load and runtime; restore from history.
   const now=Date.now(),day=24*60*60*1000;
@@ -279,9 +354,11 @@ async function main() {
   click("todo-history");
   assert(nodes.has("todo-recent"));
   // Runtime expiration prunes without needing restart.
-  v.todos=[{id:"recent",text:"keep me",sent:Date.now()-8*day,to:"demo"}];
-  v.todoPruneAt=0;
-  render();
+  const realNow=Date.now;
+  const beforeExpiry=timers.find(item=>item===v.todoExpiry);
+  assert(beforeExpiry && beforeExpiry.ms<=day);
+  Date.now=()=>now+day;
+  try {await flush(day);} finally {Date.now=realNow;}
   assert.equal(v.todos.length,0);
   assert.deepEqual(JSON.parse(storage.get("studio.todos.v1")),[]);
 
@@ -294,6 +371,7 @@ async function main() {
   click("todo-back-r1");
   assert.equal(v.todoHistory,false);
   assert(!v.todos[0].sent && !v.todos[0].to);
+  assert.equal(deck().length,1);
   click("todo-delete-r1");
   assert.equal(get("todo-r1").pl,14);assert.equal(get("todo-r1").pr,9);
   click("todo-keep");
@@ -301,10 +379,25 @@ async function main() {
   assert.deepEqual([card.pl,card.gap,card.pr],[10,8,8]);
   assert.equal(card.pl+get("todo-grip-r1").w/2,card.pr+get("todo-delete-r1").size/2);
   click("todo-delete-r1");click("todo-remove");
-  assert.equal(v.todos.length,0);
+  assert.equal(v.todos.length,1);
+  assert(v.todos[0].deleted && v.todos[0].sent);
   assert(nodes.has("todo-deck") && v.todoToss);
-  await flush(400);
+  const last="todo-toss-"+v.todoToss.seq;
+  await flush(40);
+  assert.equal(get(last).top,0);
+  assert(get(last).left>204);
+  await flush(250);
+  assert.equal(get("todo-body-wrap").h,0);
+  await flush(450);
   assert(!nodes.has("todo-deck") && !v.todoToss);
-  console.log("Todo stack spring, expand budget, tall editor, wrapped preview, toss delete, auto-archive and 7-day expiry passed");
+  v={};api.initTodos(v,cx);render();
+  click("todo-history");click("todo-back-r1");
+  assert.deepEqual(v.todos,[{id:"r1",text:"back again"}]);
+  click("todo-delete-r1");click("todo-remove");click("todo-history");
+  click("todo-delete-r1");click("todo-remove");
+  assert.deepEqual(JSON.parse(storage.get("studio.todos.v1")),[]);
+  await flush(450);
+  assert(nodes.has("todo-history-empty"));
+  console.log("Horizontal deck, staggered expansion, shadows, horizontal removal, wrapped preview, drop, history and 7-day expiry passed");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
