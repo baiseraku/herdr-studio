@@ -8,7 +8,9 @@ export default class WorkspaceHome extends View {
     const t=theme(),space=spaces().find(s=>s.active);
     if(!space) return div();
     const saved=shared("studio.workspaceRoots")?.[space.id];
-    const title=space.named?space.name:saved?.name||space.name;
+    const origin=saved?.titleFolder||saved?.folder||space.folder;
+    const folderName=origin?.split(/[\\/]/).filter(Boolean).pop() || (origin?"/":"");
+    const title=space.named?space.name:folderName||saved?.name||space.name;
     const path=saved?.folder||space.folder||"~";
     const glyph=(name,size)=>svg("mods/studio/icons/"+name+".svg").size(size);
     const launch=()=>openOverlay({mod:"studio",kind:"popup",frame:"none",width:254,height:415,

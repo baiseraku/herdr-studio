@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","inbox","dormancy","todo_drop","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
+const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
 // Exercise the real row callbacks without focusing or typing into a user's terminal.
@@ -175,6 +175,7 @@ for(const active of [0,1]){
   }
 }
 groups[0].machine="lab";
+sidebar({});
 buttons.get("newgroup0")();
 assert.equal(menus[0].mod,"studio");
 assert.equal(menus[0].frame,"none");

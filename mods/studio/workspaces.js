@@ -3,7 +3,12 @@ import { checking, machines, openOverlay, panes, pickFolder, run, shared, setSha
 const rootsKey="studio.workspaceRoots";
 const homeMod="studio-home";
 const pendingKey="studio.pendingWorkspaces";
+const orderKey="studio.workspaceOrder";
 let pickingFolder=false;
+
+function folderName(path) {
+  return path?.split(/[\\/]/).filter(Boolean).pop() || (path?"/":"");
+}
 
 // space.new always starts a process. Keep picked local folders in Studio
 // until the first explicit launch, then pass that choice to space.new itself.
@@ -11,18 +16,113 @@ export function pendingSpaces() {
   const entries=shared(pendingKey);
   if(!Array.isArray(entries)) return [];
   return entries.filter(e=>e && typeof e.id==="string" && typeof e.folder==="string")
-    .map(({id,folder})=>({
-      id,folder,name:folder.split("/").filter(Boolean).pop()||"/",
+    .map(({id,folder,title})=>({
+      id,folder,name:title||folderName(folder),named:!!title,
       machine:null,pending:true,active:false,tabs:[]
     }));
 }
 
 function savePending(list) {
-  setShared(pendingKey,list.map(({id,folder})=>({id,folder})));
+  setShared(pendingKey,list.map(({id,folder,named,name})=>({id,folder,title:named?name:null})));
 }
 
 export function removePending(id) {
   savePending(pendingSpaces().filter(s=>s.id!==id));
+  const order=workspaceOrder();
+  if(order.items.some(item=>item.id===id)) {
+    order.items=order.items.filter(item=>item.id!==id);
+    setShared(orderKey,order);
+  }
+}
+
+export function renameWorkspace(id,value) {
+  const name=value.trim();
+  const pending=pendingSpaces();
+  const target=pending.find(s=>s.id===id);
+  if(target) {
+    target.named=!!name;
+    target.name=name;
+    savePending(pending);
+  } else if(spaces().some(s=>s.id===id)) run("space.rename",{id,name});
+}
+
+// Herdr orders spaces in machine blocks. Studio can also interleave pending
+// folders and offline hosts, so keep its sidebar order local to this layout.
+function workspaceOrder() {
+  const data=shared(orderKey);
+  return {items:Array.isArray(data?.items)?data.items:[],starts:Array.isArray(data?.starts)?data.starts:[]};
+}
+
+export function orderedSpaces(list) {
+  const {items}=workspaceOrder();
+  const rank=new Map(items.map((item,i)=>[item.id,{i,pinned:item.pinned}]));
+  const index=s=>rank.get(s.id)?.i??(s.pending?-1:items.length);
+  return list.map(s=>({...s,pinned:!!rank.get(s.id)?.pinned}))
+    .sort((a,b)=>Number(b.pinned)-Number(a.pinned) || index(a)-index(b));
+}
+
+export function workspaceList() {
+  return orderedSpaces([...pendingSpaces(),...spaces()]);
+}
+
+export function arrangeWorkspace(id,target) {
+  const list=workspaceList();
+  const from=list.findIndex(s=>s.id===id);
+  if(from<0) return;
+  const source=list[from];
+  let to;
+  if(typeof target==="boolean") {
+    if(source.pinned===target) return;
+    source.pinned=target;
+    to=target?0:list.filter(s=>s.pinned).length;
+  } else {
+    to=list.findIndex(s=>s.id===target && s.pinned===source.pinned);
+    if(to<0 || from===to) return;
+  }
+  list.splice(from,1);
+  list.splice(to,0,source);
+  const order=workspaceOrder();
+  const items=list.map(({id,machine,pinned})=>({id,machine,pinned}));
+  const visible=new Set(items.map(s=>s.id));
+  // Keep unavailable machines and launches in flight in their original slots.
+  order.items.forEach((item,i)=>{if(!visible.has(item.id)) items.splice(i,0,item);});
+  setShared(orderKey,{...order,items});
+}
+
+// space.new returns no id. Match only a new local space created with this
+// exact launch folder. The selected folder may be a parent of the checkout.
+export function startPending(space,args) {
+  const order=workspaceOrder();
+  const start={id:space.id,folder:args.folder,origin:space.folder,at:Date.now(),
+    existing:spaces().map(s=>s.id)};
+  if(space.named) args.name=space.name;
+  run("space.new",args);
+  order.starts.push(start);
+  setShared(orderKey,order);
+  savePending(pendingSpaces().filter(s=>s.id!==space.id));
+}
+
+function reconcileOrder(list,ready) {
+  const order=workspaceOrder();
+  const origins=new Map(),replacements=new Map();
+  if(!order.items.length && !order.starts.length) return origins;
+  const starts=order.starts.filter(start=>{
+    if(Date.now()-start.at>60000) return false;
+    const matches=list.filter(s=>!s.machine && s.folder===start.folder &&
+      !start.existing.includes(s.id) && !origins.has(s.id));
+    if(matches.length!==1 || !ready.has(null)) return true;
+    const id=matches[0].id;
+    origins.set(id,start.origin);
+    replacements.set(start.id,id);
+    return false;
+  });
+  const keep=new Set([...list,...pendingSpaces(),...starts].map(s=>s.id));
+  const items=order.items.map(item=>replacements.has(item.id)?
+    {...item,id:replacements.get(item.id)}:item)
+    .filter(item=>keep.has(item.id) || !ready.has(item.machine));
+  if(starts.length!==order.starts.length || items.length!==order.items.length)
+    setShared(orderKey,{items,starts});
+  return origins;
 }
 
 export function launchWorkspace(s) {
@@ -69,7 +169,10 @@ function homeTabs(all) {
 function liveFolder(space,all) {
   const ids=new Set(space.tabs.map(t=>t.id));
   const cwd=all.find(p=>ids.has(p.tab) && p.cwd)?.cwd;
-  // Keep the workspace launch root stable after a branch conversation closes.
+  return originalFolder(space,cwd);
+}
+
+function originalFolder(space,cwd) {
   if(!cwd) return;
   const owner=Object.values(shared("studio.agentBranches")||{}).find(e=>e.job && e.on===(space.machine||null) &&
     (cwd===e.job.folder || cwd.startsWith(e.job.folder+"/")));
@@ -80,20 +183,30 @@ export function workspaceFolder(space,all) {
   return liveFolder(space,all) || shared(rootsKey)?.[space.id]?.folder || space.folder;
 }
 
+// The title follows the chosen folder, independently of the launch cwd and
+// Herdr's automatic repo/branch label. Only explicit renames take precedence.
+function titleFolder(space,saved,cwd) {
+  return saved?.titleFolder || originalFolder(space,saved?.folder || space.folder) || cwd;
+}
+
+export function workspaceTitle(space,all) {
+  if(space.named || space.pending) return space.name;
+  const saved=shared(rootsKey)?.[space.id];
+  const origin=titleFolder(space,saved) || liveFolder(space,all);
+  return folderName(origin) || saved?.name || space.name;
+}
+
 export function visibleSpaces(list,all) {
   const homes=homeTabs(all);
-  if(!homes.size) return list;
-  const roots=shared(rootsKey);
   return list.map(space=>{
     const tabs=space.tabs.filter(tab=>!homes.has(tab.id))
       .map((tab,i)=>({...tab,index:i+1}));
-    const saved=roots?.[space.id];
-    const name=(space.named || tabs.length)?space.name:saved?.name||space.name;
-    return {...space,name,tabs};
+    return {...space,name:workspaceTitle(space,all),tabs};
   });
 }
 
 function remember(list,all,ready) {
+  const origins=reconcileOrder(list,ready);
   const previous=shared(rootsKey) || {};
   const next={...previous};
   let changed=false;
@@ -109,9 +222,11 @@ function remember(list,all,ready) {
     const cwd=liveFolder(space,all);
     const last=previous[space.id];
     const folder=cwd||last?.folder||space.folder;
-    const name=(space.named || cwd)?space.name:last?.name||space.name;
-    if(last && last.folder===folder && last.name===name && last.machine===space.machine) continue;
-    next[space.id]={machine:space.machine,folder,name};
+    const origin=origins.get(space.id)||titleFolder(space,last,cwd);
+    const name=space.named?space.name:folderName(origin)||last?.name||space.name;
+    if(last && last.folder===folder && last.name===name && last.machine===space.machine &&
+      last.titleFolder===origin) continue;
+    next[space.id]={machine:space.machine,folder,name,titleFolder:origin};
     changed=true;
   }
   if(changed) setShared(rootsKey,next);
@@ -160,7 +275,7 @@ function maintain(view) {
 // after the frame, against fresh ids, never reconstruct a closed space.
 export function watchSpaces(view,cx) {
   if(checking()) return;
-  const key=JSON.stringify([machines(),spaces().map(s=>[s.id,s.name,s.named,s.active,
+  const key=JSON.stringify([machines(),spaces().map(s=>[s.id,s.folder,s.name,s.named,s.active,
     s.tabs.map(t=>[t.id,t.active,t.settled])]),panes().map(p=>[p.tab,p.mod,p.cwd])]);
   if(view.workspaceKey===key || view.workspacePending) return;
   view.workspacePending=true;

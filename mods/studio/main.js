@@ -1,3 +1,4 @@
+import { initWorkspaceMenu, workspaceMenu } from "./workspace_menu.js";
 import { observeBranches, startCollection } from "./agent_branch.js";
 import { initTodos } from "./todos.js";
 import { todoHeader } from "./todo_drop.js";
@@ -36,7 +37,11 @@ const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
 
 export default class Studio extends View {
   init(_,cx) {
-    if(props()?.part==="sessions") return initTodos(this,cx);
+    if(props()?.part==="workspace-menu") return initWorkspaceMenu(this,props(),cx);
+    if(props()?.part==="sessions") {
+      this.workspaceScroll=ScrollHandle.new();
+      return initTodos(this,cx);
+    }
     if(props()?.part==="branches") return initBranches(this,props(),cx);
     if(props()?.part==="controls") return initControls(this,props(),cx);
     if(props()?.part==="launch") return initLaunch(this,props(),cx);
@@ -273,11 +278,13 @@ export default class Studio extends View {
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
     this.todoExpiry?.cancel();
+    this.workspaceScroll?.release();
     this.todoPanel?.release();
     this.todoInput?.release();
     this.todoFocus?.release();
     this.filter?.release();
     this.search?.release();
+    this.titleInput?.release();
     if(this.flow) this.flow.closed=true;
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
@@ -294,6 +301,7 @@ export default class Studio extends View {
       .child(div().p(16).text_color(theme().muted).child("正在载入网页…"));
   }
   render(cx) {
+    if(props()?.part==="workspace-menu") return popupFrame(workspaceMenu(this));
     if(props()?.part==="branches") return popupFrame(branchMenu(this));
     if(props()?.part==="controls") return popupFrame(controls(this));
     if(props()?.part==="launch") return popupFrame(launchMenu(this));
@@ -313,7 +321,7 @@ export default class Studio extends View {
       if(typeof host==="function" && host()?.active===false) return;
       cx.spawn(async()=>setShared("studio.sideWidth",size.width));
     });
-    if(props()?.part==="sessions") return sidebar(this);
+    if(props()?.part==="sessions") return sidebar(this,cx);
     if(checking()) return div();
     this.select(cx);
     protectEdits(this,cx);

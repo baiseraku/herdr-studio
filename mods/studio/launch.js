@@ -1,4 +1,4 @@
-import { pendingSpaces, removePending, workspaceFolder } from "./workspaces.js";
+import { pendingSpaces, removePending, startPending, workspaceFolder, workspaceTitle } from "./workspaces.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { prepareBranch } from "./agent_branch.js";
@@ -73,10 +73,8 @@ function launch(view,agent,folder) {
   // The system folder picker is local even if a remote tab has focus.
   const args=space.pending?{machine:"",folder}:{space:space.id,folder};
   if(agent) args.argv=agent.run;
-  if(space.pending) {
-    run("space.new",args);
-    removePending(space.id);
-  } else run("tab.new",args);
+  if(space.pending) startPending(space,args);
+  else run("tab.new",args);
 }
 
 export function launchMenu(view) {
@@ -90,6 +88,7 @@ export function launchMenu(view) {
   const menu=v_flex().id("studio-launch").w_full().min_h(0).p(6).bg(t.popover)
     .text_size(13).text_color(t.foreground).track_focus(view.handle);
   if(!space) return menu.h(52).justify_center().px(12).child("目标工作区已关闭");
+  const title=workspaceTitle(space,panes());
   const selection=view.selection;
   if(view.preparing) return menu.h(80).justify_center().px(12).child("正在准备分支…");
   if(selection && !view.valid()) return menu.h(60).px(10).child("对话已变化，请重新选择分支");
@@ -103,7 +102,7 @@ export function launchMenu(view) {
       if(agent) { cx.stop_propagation();start(view,agent,cx); }
     })
     .child(h_flex().h(32).flex_none().px(10).gap(8).items_center().text_size(12).text_color(t.muted)
-      .child(div().flex_1().min_w(0).truncate().tooltip(space.name).child(space.name))
+      .child(div().flex_1().min_w(0).truncate().tooltip(title).child(title))
       .child("新对话"))
     .child(div().h(20).flex_none().px(10).text_size(11).text_color(t.muted)
       .truncate().text_ellipsis_start().tooltip(path).child(path))

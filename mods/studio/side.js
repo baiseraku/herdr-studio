@@ -1,8 +1,10 @@
+import { openWorkspaceMenu } from "./workspace_menu.js";
+import { workspaceLabel, workspaceCards } from "./workspace_motion.js";
 import { todoTab } from "./todo_drop.js";
 import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
-import { frameTheme, sidebarColors, sidebarMetrics, sidebarDivider, sidebarGroupRow } from "./frame.js";
+import { frameTheme, sidebarColors, sidebarMetrics, sidebarGroupRow } from "./frame.js";
 import { inboxList, syncInbox } from "./inbox.js";
-import { addWorkspace, launchWorkspace, pendingSpaces, visibleSpaces } from "./workspaces.js";
+import { addWorkspace, launchWorkspace, orderedSpaces, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, checking, window as host } from "herdr";
@@ -92,7 +94,8 @@ function conversationTree(list,all,core) {
 }
 
 function liveConversations() {
-  return conversationTree(spaces(),panes(),terminals()).conversations;
+  const all=panes();
+  return conversationTree(visibleSpaces(spaces(),all),all,terminals()).conversations;
 }
 
 // The status block stays mounted even while the sidebar is hidden.
@@ -236,55 +239,56 @@ export function terminalHeader() {
     .when(!!tab,x=>x.child(action("options","options","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space??space?.id}))));
 }
 
-export function sidebar(view) {
+export function sidebar(view,cx) {
   const pref=settings(),t=frameTheme(theme(),pref);
   const compact=(view.sideWidth||218)<210 || (typeof window!=="undefined" && window.viewport_size().width/(pref.zoom||1)<1020);
-  const all=panes(), list=[...pendingSpaces(),...visibleSpaces(spaces(),all)];
+  const all=panes(), list=orderedSpaces([...pendingSpaces(),...visibleSpaces(spaces(),all)]);
   const colors=sidebarColors(pref.dark,t);
   const {tabs,running,conversations}=conversationTree(list,all,terminals());
   const sleep=sleepRows();
   const current=focused()?.terminal;
   view.focusedHelper=current;
   const rows=[];
-  let wsHeight=12;
   const {listInset,buttonInset,actionWidth,rowGap,groupGap}=sidebarMetrics;
   const indent=buttonInset+actionWidth+rowGap;
   const countWidth=Math.max(2,...list.map(s=>String(s.tabs.length).length))*8;
   view.folded ??= new Map();
   for(const s of list) {
     const folded=view.folded.get(s.id) ?? !s.active;
-    if(rows.length) {rows.push(sidebarDivider(colors));wsHeight+=7;}
-    wsHeight+=35;
     const group=v_flex().flex_none().w_full().gap(groupGap);
-    rows.push(group);
-    group.child(sidebarGroupRow(s.id,colors)
+    const card={id:s.id,pinned:s.pinned,group,height:35};
+    rows.push(card);
+    group.child(sidebarGroupRow(s.id,colors,!view.workspaceDrag || !view.workspaceMoved)
+      .on_mouse_down("left",()=>{if(!view.workspaceDrag) view.workspaceMoved=false;})
       .on_click((_,cx)=>{
+        if(view.workspaceMoved) return;
         if(s.pending) return launchWorkspace(s);
         view.folded.set(s.id,s.active ? !folded : false);
         if(view.todoPanel) cx?.notify(view.todoPanel);
         if(!s.active) run("space.select",{id:s.id});
         cx.notify();
       })
-      .on_mouse_down("right",()=>s.pending?launchWorkspace(s):menu("space",{id:s.id}))
+      .on_mouse_down("right",()=>{view.workspaceMenuSource=s.id;openWorkspaceMenu(s.id);})
       .child(frameAction(t,"fold"+s.id,folded?"expand":"collapse","",folded?"展开对话":"收起对话",
         cx=>{view.folded.set(s.id,!folded);if(view.todoPanel) cx?.notify(view.todoPanel);})
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink)))
       // Herdr's default UI face renders both weights alike on macOS.
-      .child(div().flex_1().min_w(0).truncate().font_family("Helvetica Neue").font_weight(s.active?700:400)
-        .text_color(s.active?colors.marker:t.foreground).child(s.name))
+      .when(s.pinned,x=>x.child(icon("pin",13,colors.marker)))
+      .child(workspaceLabel(view,div().flex_1().min_w(0).truncate().font_family("Helvetica Neue")
+        .font_weight(s.active?700:400).text_color(s.active?colors.marker:t.foreground).child(s.name),s))
       .child(div().w(countWidth).flex_none().text_center().text_size(12).text_color(t.muted)
         .child(folded || !s.tabs.length?String(s.tabs.length):""))
       .child(frameAction(t,"new"+s.id,"newSession","","在 "+s.name+" 新建对话或终端",()=>launchWorkspace(s))
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink))));
     if(folded) continue;
     if(!s.tabs.length) {
-      wsHeight+=33;
+      card.height+=33;
       group.child(h_flex().id("empty-"+s.id).h(31).pl(indent).gap(7).items_center().rounded(7)
         .cursor_pointer().text_size(12).text_color(t.muted).hover(x=>x.bg(colors.hover).text_color(t.accent))
         .on_click(()=>launchWorkspace(s)).child(icon("newSession",14)).child("新建对话或终端"));
     }
     for(const tab of s.tabs) {
-      wsHeight+=35;
+      card.height+=35;
       const p=all.find(x=>x.tab===tab.id && x.focused)
         || all.find(x=>x.tab===tab.id && x.program?.agent) || all.find(x=>x.tab===tab.id);
       const active=s.active && tab.active, title=titleOf(p,tab);
@@ -308,17 +312,17 @@ export function sidebar(view) {
           .when(active,x=>x.font_medium()).child(title))
         .when(!!row || !!tab.status,x=>x.child(h_flex().w(actionWidth).flex_none().items_center().justify_center()
           .child(row?sleepButton(view,row,t,statusMark(t,tab.status)):statusMark(t,tab.status)))),tab.id,t));
-      if(row && view.sleepMenu===row.key && !row.sleeping) {wsHeight+=56;group.child(sleepMenu(view,row,t));}
+      if(row && view.sleepMenu===row.key && !row.sleeping) {card.height+=56;group.child(sleepMenu(view,row,t));}
       for(const item of tabs.get(tab.id).helpers) {
-        wsHeight+=31;
+        card.height+=31;
         group.child(helperRow(view,item,t,colors,indent,buttonInset,actionWidth));
         const pending=view.confirmHelper;
         if(pending && pending.terminal===item.terminal && pending.parent===item.parent &&
-          pending.created===item.created) {wsHeight+=86;group.child(helperConfirmation(view,item,t));}
+          pending.created===item.created) {card.height+=86;group.child(helperConfirmation(view,item,t));}
       }
     }
   }
-  view.workspaceNaturalHeight=wsHeight;
+  const cards=workspaceCards(view,rows,t,colors,cx);
   return v_flex().size_full().text_size(13).text_color(t.foreground)
     .pl(sidebarMetrics.leftInset).id("studio-sidebar").on_size_change((size,cx)=>{
       const width=size.width/(pref.zoom||1)-sidebarMetrics.leftInset;
@@ -338,7 +342,7 @@ export function sidebar(view) {
           if(view.todoPanel) cx.notify(view.todoPanel);
         }
       })
-      .child(v_flex().id("workspace-list").flex_1().min_h(0).overflow_y_scrollbar().px(listInset).children(rows))
+      .child(cards)
       .when(!!view.todoPanel,x=>x.child(view.todoPanel)))
     .child(h_flex().h(42).items_center().px(2)
       .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))

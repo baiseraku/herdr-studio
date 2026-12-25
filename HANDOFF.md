@@ -1,8 +1,23 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 17:06:21 +08:00**
+最后更新 **2026-12-25 19:20:13 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 19:20:13 +08:00** 工作区命名、常用置顶、组内排序与卡片动效随本次提交交付，本地 main 从 4281465 快进合并，未推送。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。提交前复测导入、排序、工作区、侧栏、新建和收件箱均通过。
+
+- **2026-12-25 18:56:39 +08:00** 已热更新工作区排序动效，未提交。接手运行 `node tests/workspace_order.cjs`。`mods/studio/workspace_motion.js` 按固定标题位置预览，松手提交，右键移动和置顶复用原生过渡。示例窗口分帧见 .cache/workspace-motion/final/sheet.png，手势由模拟测试覆盖。临时副本全测通过（log/workspace-motion-full.log），源码及安装版 herdr-app check 通过。4 个文件一致，运行窗口 errors 为空，顺序、标签、终端及焦点未变。备份 ~/.config/herdr-app/backups/studio-install-b7d7c474735d41079bdb084d981262d3。
+
+- **2026-12-25 18:53:40 +08:00** 「工作区排序」增加卡片抬起、相邻工作区让位及菜单排序过渡。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。已通过拖动、缩放、滚动、取消与菜单模拟测试，独立 Herdr 窗口用示例数据采帧，见 .cache/workspace-motion/first/。尚未热装动效。
+
+- **2026-12-25 17:37:24 +08:00** 分支「工作区排序」已完成并热更新，本次未提交、合并或推送。接手执行 `node tests/workspace_order.cjs && node tests/workspaces.cjs`。操作见 [界面操作](README.md#界面操作)。
+  - 完整 `bash tests/run.sh` 在普通临时目录的同版源码副本通过，见 log/workspace-full.log（.cache/test_snapshot.py）。直接在隐藏工作树下跑会触发传输测试的敏感路径规则。源码及安装版 Studio、studio-home 的 herdr-app check 通过，status 的 errors 为空。
+  - 通过 install.deploy 仅更新 6 个模块，已逐一比对，备份 ~/.config/herdr-app/backups/studio-install-90997089ae264ec491d72c3be6f8f9e4。安装前后 7 个工作区、9 个标签、2 个终端和焦点一致。实窗 .cache/workspace-sidebar.png 确认侧栏和进行中都显示 herdr-studio。拖放、菜单重命名、跨机器排序及首次启动衔接使用模拟测试，未改动用户的顺序和命名。
+
+- **2026-12-25 17:35:02 +08:00** 已实现文件夹默认名、重命名与恢复、组内拖动和常用置顶。接手运行 `node tests/workspace_order.cjs`。Studio 通过 workspaceRoots.titleFolder 保存原始文件夹，原生 named 优先，workspaceOrder 保存本机顺序，含待启动项和暂时离线的机器。原生 space.move 不能跨机器，故仅调整 Studio。新工作区首次启动时以新 ID、机器和准确启动目录匹配，保留选择的文件夹与排序。
+  - 专项测试、源码两个模块和 .cache/ws-ui 示例界面 herdr-app check 已通过。隐藏工作树的绝对路径触发 tests/test_transfer.py 的敏感目录保护，沙箱还限制进程检查。完整测试在普通临时目录中的源码副本重跑，见 log/workspace-full.log。
+
+- **2026-12-25 17:26:56 +08:00** 分支「工作区排序」基于 4281465。已确认侧栏直接拼接待启动和原生列表，未提供排序。workspaces.js 在有 cwd 时将原生动态标题写入 workspaceRoots，当前分支对话的目录已映射回原仓库，但名称仍显示临时目录。计划单独保存标题来源和 Studio 侧栏顺序，保留原生自定义名与启动路径选择。接手运行 `node tests/workspaces.cjs`。
 
 - **2026-12-25 17:06:21 +08:00** 同分支共享目录随本次本地 main 提交交付，未推送。提交前复测模块导入、分支共享与回收、Shell 分支操作和对话启动均通过。接手运行 `node tests/agent_branches.cjs`。
 
@@ -56,17 +71,13 @@
 
 - **2026-12-25 01:29:47 +08:00** 待办标题保持 32 高，高亮上方留 6、下方留 5。运行 `node tests/todos.cjs`。已热装，完整测试 log/todo-hover.log，备份 log/todo-hover-install.log，独立高亮预览 .cache/todo/hover-card.png。
 
-- **2026-12-25 01:27:42 +08:00** 待办编辑器单独绑定 ⌘ Enter，普通回车换行。Herdr 实窗验证两行文字生成一张卡，已移除测试卡。图标中心各距边缘 20，正文与图标区域间隔 8，删除提示左内边距 14。运行 `node tests/todos.cjs`。已热装，完整测试见 log/todo-icons.log，备份见 log/todo-{key,spacing,icons}-install.log。独立窗口预览见 .cache/todo/{normal,confirm}-card.png。
+- **2026-12-25 01:27:42 至 01:32:55 +08:00** 待办和工作区共用 frame.js 整行高亮及分隔线，编辑器 ⌘ Enter 保存、回车换行。全测、实窗和热装通过，见 log/todo-{icons,hover,rows}.log 及对应 -install.log，预览 .cache/todo/。
 
 - **2026-12-25 01:21:04 +08:00** main 已从 dfa470c 快进合并 feat/sidebar-todos 的 787a7ed，随后按要求改成[拖放只填入输入框](TODOS.md)并热装，未推送。运行 `node tests/todos.cjs`。todo_drop.js 在目标分屏聚焦、身份和状态复核后调用 terminal.paste，不再提交或归档。换行和控制字符合并为空格。暂用系统剪贴板，仅恢复未被替换的纯文本。旧版已发送记录可移回待办。
   - 全测与检查见 log/todos-draft.log，本机备份见 log/todos-draft-install.log。热装后窗口无报错，活动对话不变。填入与焦点切换使用模拟测试，未改动真实 Agent 草稿。
 - **2026-12-25 01:16:16 +08:00** 初版使用独立 GPUI 子视图和原生过渡。模拟 1000 次移动仅请求 34 次局部刷新，翻卡未查询对话。全测 log/todos-final.log，动画采样 .cache/todo/frame*.small.png，备份 log/todo-install.log。隔离接收端验证过的自动发送路径现已移除。测试窗口和隔离 Core 已关闭。
 
-- **2026-12-25 01:14:25 +08:00** main 已从 180c5f9 快进合并 fix/per-agent-branches 至 2709e7c，并运行 `python3 -B install.py` 热更新。未推送。接手先执行 `herdr-app status` 核对 Studio 和 errors。已运行的 Agent 保持原工作目录，切换右下角分支后可用「复制路径」告知 Agent。
-
-- **2026-12-25 01:10:50 +08:00** 修复已通过自动化验证，未安装到运行中的 Studio，未合并或推送。接手在本工作树执行 `node tests/worktrees.cjs`。用法见 [切换 Git 分支](README.md#切换-git-分支)。
-
-- **2026-12-25 01:05:06 +08:00** 从 main 的 180c5f9 创建 fix/per-agent-branches。独立工作树位于 herdr-studio-fix-per-agent-branches，原目录另有开发中的改动。接手先执行 `git status -sb`。
+- **2026-12-25 01:05:06 至 01:14:25 +08:00** 从 main 的 180c5f9 创建 fix/per-agent-branches，快进合并至 2709e7c 并热装。首次分支隔离的验证和备份见下方完成记录。
 
 ## 目标与决策
 

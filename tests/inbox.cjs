@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","ui","inbox","dormancy","todo_drop","side"].map(name=>
+const source=["frame","workspaces","ui","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","side"].map(name=>
   fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 

@@ -25,6 +25,8 @@ async function frame(){
   assert.equal(roots,undefined);
   checking=false;
   assert.deepEqual(await frame(),[["tab.new",{space:"s",mod:"studio-home",name:"工作区首页",focus:false}]]);
+  assert.equal(visibleSpaces(list,all)[0].name,"init");
+  space.name="repo · feature";
   real.cwd="/second";
   assert.deepEqual(await frame(),[]); // first command is still in flight
   space.tabs=[tab,home];
@@ -37,7 +39,7 @@ async function frame(){
   all=[mod];
   assert.deepEqual(await frame(),[["tab.unsettle",{id:"home"}]]);
   assert.equal(workspaceFolder(space,all),"/second");
-  assert.equal(visibleSpaces(list,all)[0].name,"项目");
+  assert.equal(visibleSpaces(list,all)[0].name,"init");
   assert.deepEqual(visibleSpaces(list,all)[0].tabs,[]);
   view={}; // mod reload, existing home
   space.tabs[0].settled=false;
@@ -50,6 +52,12 @@ async function frame(){
   all=[mod,real];
   assert.deepEqual(await frame(),[["tab.move",{id:"home",index:2}],["tab.settle",{id:"home"}]]);
   assert.equal(visibleSpaces(list,all)[0].tabs[0].index,1);
+  assert.equal(visibleSpaces(list,all)[0].name,"新名称");
+  space.named=false;
+  space.name="repo · branch";
+  await frame();
+  assert.equal(roots.s.name,"init");
+  assert.equal(visibleSpaces(list,all)[0].name,"init");
   space.tabs=[home];
   all=[mod,{...real,tab:"home"}];
   assert.deepEqual(await frame(),[]);
