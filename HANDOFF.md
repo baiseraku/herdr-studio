@@ -1,8 +1,14 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 01:32:55 +08:00**
+最后更新 **2026-12-25 12:12:00 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 12:12:00 +08:00** 分支 `feat/todo-cards`（基于 `main` `f4a5092`，worktree `herdr-studio-todo-cards`）完成待办卡片改造，未安装、未合并、未推送：
+  1. 新增 `mods/studio/todo_motion.js`：真实堆叠卡片 + `spring` 景深上浮/下沉 + 翻页顶卡抽飞离场；`Popup` 限宽换行悬停预览（长 ASCII 串插入 `\u200b` 折行）；侧边抛飞 `ease-in` 删除动画与展开态 `47→0` 槽位收拢；`todoBudget()` 动态计算工作区与待办高度比例。
+  2. `mods/studio/side.js` 统计工作区自然高度并用 `sidebar-main` 监听可用高度通知 `todoPanel`。
+  3. `mods/studio/todos.js` 与 `todo_drop.js`：默认收起单卡堆叠，点标题上推展开全部（超出保底滚动）；编辑器增高（`rows: 6`、`textareaH >= 108`）并在展开态原地增高；拖入成功自动从待办移除、播抛飞动画并移入「历史待办」（失败/拦截保留原卡）；历史待办保留 7 天，启动与运行中自动彻底删除（副标题显示剩余天数）。
+  4. 更新 `tests/todos.cjs` 与 `TODOS.md`。
 
 - **2026-12-25 01:32:55 +08:00** 待办与工作区通过 mods/studio/frame.js 共用整行高亮和分隔线，替代先前 32 高的标题。运行 `node tests/todos.cjs && node tests/sidebar.cjs`。独立预览 .cache/todo/row-top.png 与 aligned-card.png，完整测试 log/todo-rows.log 通过，已热装并检查，备份见 log/todo-rows-install.log。
 

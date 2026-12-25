@@ -55,7 +55,7 @@ export async function fillTodo(target,text,valid,cx) {
   if(!value) throw Error("待办内容为空");
   const refused=verifyTodo(target);
   if(refused) throw Error(refused);
-  if(!valid() || host()?.active===false) return;
+  if(!valid() || host()?.active===false) return false;
   if(!onTarget(target)) {
     run("pane.focus",{pane:target.pane});
     // Herdr applies focus after the callback returns. Do not paste into the
@@ -82,6 +82,7 @@ export async function fillTodo(target,text,valid,cx) {
       if(cx.read_from_clipboard()===value) cx.write_to_clipboard(previous);
     }
   }
+  return true;
 }
 
 function routeTodo(view,drag,tab,cx,body=false) {
@@ -99,13 +100,15 @@ function routeTodo(view,drag,tab,cx,body=false) {
 
 // Commit to browsing or filling once per press. Crossing another row after
 // flipping the deck must never fill a draft.
-export function flipTodo(view,rows,index,step) {
+export function flipTodo(view,rows,index,step,cx,fromTop=0) {
   if(!rows.length) return;
+  const leaving=rows[index];
   const i=((index+step)%rows.length+rows.length)%rows.length;
   view.todoPhase=(view.todoPhase||0)+step;
   view.todoIndex=i;
   view.todoTop=rows[i].id;
   view.todoDelete=null;
+  view.todoMotion?.flip?.(leaving,step,fromTop,cx);
 }
 
 function clearGesture(view,cx) {
@@ -118,6 +121,7 @@ function clearGesture(view,cx) {
 
 export function grabTodo(view,card,e,cx,deck) {
   if(view.todoBusy || view.todoEdit || view.todoChoice || checking()) return;
+  view.todoMotion?.clearPreview?.();
   clearGesture(view,cx);
   view.todoDrag={card,start:e.position,deck,shift:0,zoom:settings().zoom||1,step:0};
   cx.stop_propagation();
@@ -133,18 +137,19 @@ export function watchTodoDrag(view,root) {
     const zoom=drag.zoom;
     if(!drag.browse && Math.hypot(dx,dy)<6*zoom) return;
     const deck=drag.deck;
-    if(deck && (drag.browse || drag.card.sent || (deck.rows.length>1 && Math.abs(dy)>Math.abs(dx)))) {
+    if(deck && !deck.expanded && (drag.browse || drag.card.sent || (deck.rows.length>1 && Math.abs(dy)>Math.abs(dx)))) {
       drag.browse=true;
       if(deck.rows.length<2) return;
       const step=Math.round(-dy/(48*zoom));
       const shift=Math.round((dy/zoom+step*48)/3)*3;
       if(step===drag.step && shift===drag.shift) return;
-      if(step!==drag.step) flipTodo(view,deck.rows,deck.index+drag.step,step-drag.step);
+      if(step!==drag.step) flipTodo(view,deck.rows,deck.index+drag.step,step-drag.step,cx,drag.shift);
       drag.shift=shift;
       drag.step=step;
       cx.notify();
       return;
     }
+    if(deck?.expanded && (drag.card.sent || Math.abs(dx)<=Math.abs(dy))) return;
     drag.tab=activeTab();
     drag.tabs=todoTargets();
     drag.token=Date.now()+"-"+drag.card.id;
@@ -192,7 +197,7 @@ export function todoHeader(view,normal,t) {
   const content=dragging?h_flex().size_full().px(12).items_center().gap(8).rounded(9)
     .bg(t.selected).text_color(t.accent).text_size(13).font_semibold()
     .child(icon("todo",16)).child(div().truncate().child(
-      g.split?"松开后选择要填入的分屏":"松开填入对话输入框，手动发送")):normal;
+      g.split?"松开后选择要填入的分屏":"松开填入对话输入框，卡片移入历史待办")):normal;
   return div().id("todo-terminal-drop").size_full().child(content)
     .on_window_mouse_up("left",e=>{
       const current=shared(gestureKey);
