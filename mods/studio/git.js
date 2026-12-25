@@ -18,7 +18,7 @@ function output(result) {
 }
 
 async function repository(at) {
-  const info=await git(at,["rev-parse","--show-toplevel","--absolute-git-dir"]);
+  const info=await git(at,["rev-parse","--show-toplevel","--absolute-git-dir","--path-format=absolute","--git-common-dir"]);
   if(info.code!==0) {
     if(/not a git repository|不是.*[Gg]it.*仓库/i.test(info.stderr)) return null;
     if(info.code===128) {
@@ -29,9 +29,9 @@ async function repository(at) {
     throw Error(info.stderr.trim()||"无法读取 Git 仓库");
   }
   const paths=output(info).split(/\r?\n/);
-  if(paths.length!==2 || !paths.every(Boolean)) throw Error("无法识别仓库路径");
-  const [cwd,gitDir]=paths;
-  const repo={cwd,gitDir,on:at.on};
+  if(paths.length!==3 || !paths.every(Boolean)) throw Error("无法识别仓库路径");
+  const [cwd,gitDir,common]=paths;
+  const repo={cwd,gitDir,common,on:at.on};
   const ref=await git(repo,["symbolic-ref","--quiet","HEAD"]);
   if(ref.code===1) {
     const commit=output(await git(repo,["rev-parse","--verify","HEAD"]));

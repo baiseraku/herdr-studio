@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict"),fs=require("node:fs");
-const source=["frame","branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
+const source=["frame","branch_visibility","branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
   .replace(/^import .*$/gm,"").replaceAll("export ","")).join("\n");
 const items=new Map(),buttons=[],texts=[],popups=[],state=new Map();
 function element(){
@@ -23,7 +23,7 @@ const bindings={h_flex:element,div:element,theme:()=>({}),settings:()=>({zoom:1}
   openOverlay:spec=>popups.push(spec),spaces:()=>[space],panes:()=>[pane],focused:()=>active,
   shared:key=>state.get(key),setShared:(key,value)=>state.set(key,value),
   workspaceFolder:()=>"/empty"};
-const api=new Function(...Object.keys(bindings),source+";return {status,gitScope,chooseRepo}")(...Object.values(bindings));
+const api=new Function(...Object.keys(bindings),source+";return {status,gitScope,chooseRepo,setBranchClosed}")(...Object.values(bindings));
 state.set("studio.gitFolders",[{location:JSON.stringify(["space",null,"/work"]),name:"previous"}]);
 assert.equal(api.gitScope().choice,"previous");
 api.chooseRepo(api.gitScope(),"studio");
@@ -60,8 +60,16 @@ for(const barWidth of [780,1712]){
     api.status(sharedView);
     items.get(id).on_click();
   }
-  assert.deepEqual(popups.map(spec=>spec.height),[170,258,380]);
+  assert.deepEqual(popups.map(spec=>spec.height),[170,258,448]);
   assert(popups.every(spec=>spec.frame==="none" && spec.at.y+spec.height===612));
+  const repo=sharedView.gitInfo.repo;
+  repo.branch=repo.label="fix/hidden";
+  api.setBranchClosed(repo,repo.branch,true);
+  api.status(sharedView);
+  assert.deepEqual(texts.slice(-3),["studio","｜","分支已关闭"]);
+  api.setBranchClosed(repo,repo.branch,false);
+  api.status(sharedView);
+  assert.deepEqual(texts.slice(-3),["studio","｜","fix/hidden"]);
   active.pane="p2";
   assert.equal(api.gitScope().cwd,"/empty");
   items.get("git-branch").on_click();

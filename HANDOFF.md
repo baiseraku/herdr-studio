@@ -1,8 +1,15 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 19:21:37 +08:00**
+最后更新 **2026-12-25 20:06:32 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 20:06:32 +08:00** 本次交付将 `feat/分支功能优化` 从共同基线 `dff36ae` 快进合并到本地 `main`，保留功能分支，不推送。接手运行 `git merge-base --is-ancestor feat/分支功能优化 main` 核对合并，退出码 0 表示已包含。提交前复测导入、Git 菜单、Agent 独立工作树、状态栏及分支切换，全部通过。
+
+- **2026-12-25 20:04:43 +08:00** feat/分支功能优化 已按最新要求热更新。右下角 Git 管理保留双页签、[关闭和重新打开](SLEEP.md#关闭分支与保留对话)，删除和合并由用户另行安排 Agent 处理。撤下删除入口、删除引用逻辑和会话迁移，保留原有自动回收干净工作目录的规则。「工作区排序」仍关闭，Git 分支和含忽略文件的目录均保留。
+  - 接手运行 `node tests/branch_menu.cjs && node tests/agent_branches.cjs && node tests/status_bar.cjs`。全部 JS 测试通过（log/close-only.log），临时 Git 仓库和模拟点击验证关闭及恢复不改分支和文件。5 项休眠测试、源码和安装版 herdr-app check 通过。热装 11 个模块，核对 14 个，旧版 3 个专用模块已备份后移除。7 个工作区、9 个标签、2 个终端及焦点未变，errors 为空。备份 ~/.config/herdr-app/backups/studio-install-5690bc41088942b6b7609dd0f53f7f9e。
+
+- **2026-12-25 19:47:10 至 19:58:32 +08:00** 右下角 Git 管理取代侧栏合并入口，加入分支关闭、独立列表和搜索。旧版还提供本地删除与对话迁移，已撤下。旧版实窗和回归记录见 .cache/git-sample-dark/、log/merged-full.log，备份 ~/.config/herdr-app/backups/studio-install-f0496f15332642f2b6fae0638f1a7fc5。
 
 - **2026-12-25 19:21:37 +08:00** 本地 main 已从 4281465 快进到 e434421，未推送。工作区命名、置顶、排序及卡片动效已合并，合并前后导入、排序、工作区、侧栏、新建和收件箱测试均通过。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。
 
@@ -71,25 +78,6 @@
   3. `mods/studio/todos.js` 与 `todo_drop.js`：默认收起单卡堆叠，点标题上推展开全部（超出保底滚动）；编辑器增高（`rows: 6`、`textareaH >= 108`）并在展开态原地增高；拖入成功自动从待办移除、播抛飞动画并移入「历史待办」（失败/拦截保留原卡）；历史待办保留 7 天，启动与运行中自动彻底删除（副标题显示剩余天数）。
   4. 更新 `tests/todos.cjs` 与 `TODOS.md`。
 
-- **2026-12-25 01:32:55 +08:00** 待办与工作区通过 mods/studio/frame.js 共用整行高亮和分隔线，替代先前 32 高的标题。运行 `node tests/todos.cjs && node tests/sidebar.cjs`。独立预览 .cache/todo/row-top.png 与 aligned-card.png，完整测试 log/todo-rows.log 通过，已热装并检查，备份见 log/todo-rows-install.log。
+- **2026-12-25 01:16:16 至 01:32:55 +08:00** 待办和工作区共用 frame.js 高亮，⌘ Enter 保存。主线 dfa470c → 787a7ed，拖放仅调用 terminal.paste 填入草稿，旧记录可移回待办。全测、实窗、热装通过，见 log/todo-{icons,hover,rows}.log、log/todos-draft.log 及 .cache/todo/。临时剪贴板仅恢复未被替换的纯文本，未改动真实草稿。
 
-- **2026-12-25 01:29:47 +08:00** 待办标题保持 32 高，高亮上方留 6、下方留 5。运行 `node tests/todos.cjs`。已热装，完整测试 log/todo-hover.log，备份 log/todo-hover-install.log，独立高亮预览 .cache/todo/hover-card.png。
-
-- **2026-12-25 01:27:42 至 01:32:55 +08:00** 待办和工作区共用 frame.js 整行高亮及分隔线，编辑器 ⌘ Enter 保存、回车换行。全测、实窗和热装通过，见 log/todo-{icons,hover,rows}.log 及对应 -install.log，预览 .cache/todo/。
-
-- **2026-12-25 01:21:04 +08:00** main 已从 dfa470c 快进合并 feat/sidebar-todos 的 787a7ed，随后按要求改成[拖放只填入输入框](TODOS.md)并热装，未推送。运行 `node tests/todos.cjs`。todo_drop.js 在目标分屏聚焦、身份和状态复核后调用 terminal.paste，不再提交或归档。换行和控制字符合并为空格。暂用系统剪贴板，仅恢复未被替换的纯文本。旧版已发送记录可移回待办。
-  - 全测与检查见 log/todos-draft.log，本机备份见 log/todos-draft-install.log。热装后窗口无报错，活动对话不变。填入与焦点切换使用模拟测试，未改动真实 Agent 草稿。
-- **2026-12-25 01:16:16 +08:00** 初版使用独立 GPUI 子视图和原生过渡。模拟 1000 次移动仅请求 34 次局部刷新，翻卡未查询对话。全测 log/todos-final.log，动画采样 .cache/todo/frame*.small.png，备份 log/todo-install.log。隔离接收端验证过的自动发送路径现已移除。测试窗口和隔离 Core 已关闭。
-
-- **2026-12-25 01:05:06 至 01:14:25 +08:00** 从 main 的 180c5f9 创建 fix/per-agent-branches，快进合并至 2709e7c 并热装。首次分支隔离的验证和备份见下方完成记录。
-
-## 目标与决策
-
-- **2026-12-25 01:05:06 +08:00** 同一工作区的 Agent 对话要能独立选择 Git 分支。原来的 mods/studio/branches.js 对共同目录执行 git switch。计划复用 worktrees.js，让右下角和变更面板读取对话所选工作树。Herdr 不能更改已启动进程的工作目录，需明确告知用户目标路径。
-
-## 完成记录
-
-- **2026-12-25 01:10:50 +08:00** branch_status.js 按工作区、机器、目录、标签、分屏和终端记住选择。branches.js 对本机及原生远程 Agent 复用或新建工作树，worktrees.js 核对原仓库、目标引用与工作树归属。review.js 和 changes.js 同步显示真实工作树的变更。普通 Shell 和 Ferret 镜像保留原地切换。
-- **2026-12-25 01:10:50 +08:00** `bash tests/run.sh`、`herdr-app check mods/studio` 和 `git diff --check` 通过。日志 log/agent-branches-final.log。临时 Git 仓库实测两个对话、分屏、失效引用、工作树删除恢复、未提交内容保护和远程跟踪。界面点击及原生远程路由为模拟。实窗验证时从同一目录的两条 Agent 对话选择不同分支，来回切换后核对底栏和变更面板。复制路径可告知现有 Agent 工作位置。
-
-- **2026-12-25 01:14:25 +08:00** 合并后全测及源码、安装版 `herdr-app check` 通过。比对 439 个源码、配置和图标文件一致。安装前后 9 工作区、16 标签、7 终端与焦点不变，Studio 未报告错误。证据在 herdr-studio-fix-per-agent-branches 下 log/main-2709e7c.log、log/install-main-2709e7c.log 及 .cache/main-2709e7c/。安装前备份 ~/.config/herdr-app/backups/studio-install-7b0130ae36ce46c6bf0b90bd2b878b53。未在运行中的对话切换分支。
+- **2026-12-25 01:05:06 至 01:14:25 +08:00** fix/per-agent-branches 从 180c5f9 快进合并至 main 的 2709e7c 并热装。本机和原生远程 Agent 用独立工作树，Shell 和 Ferret 镜像原地切换。分支隔离、工作树恢复、未提交保护、全测及安装检查通过。证据在 herdr-studio-fix-per-agent-branches 下 log/agent-branches-final.log、log/main-2709e7c.log、log/install-main-2709e7c.log 及 .cache/main-2709e7c/。备份 ~/.config/herdr-app/backups/studio-install-7b0130ae36ce46c6bf0b90bd2b878b53。

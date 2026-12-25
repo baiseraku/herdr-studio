@@ -1,10 +1,11 @@
+import { branchLabel } from "./branch_visibility.js";
 import { div } from "gpui-kit";
 import { agents, checking, focused, openOverlay, panes, settings, shared, setShared, spaces, window as host } from "herdr";
 import { workspaceFolder } from "./workspaces.js";
 import { icon } from "./ui.js";
 import { locate } from "./git.js";
 
-export const branchHeight=380;
+export const branchHeight=448;
 const savedKey="studio.gitFolders";
 const signal="studio.gitRefresh";
 export function gitScope() {
@@ -109,21 +110,21 @@ export function watchGit(view,cx,force=false) {
 
 export function branchButton(view,button,t) {
   const scope=view.gitScope,info=view.gitInfo,repo=info?.repo;
-  const label=repo?repo.label:info?.folders?.length?"选择仓库":info?.error?"Git 异常":
+  const label=repo?branchLabel(repo):info?.folders?.length?"选择仓库":info?.error?"Git 异常":
     view.loadingGit?"Git…":"无仓库";
   const path=repo?.cwd||info?.mirror?.root||scope?.cwd||"";
   const alias=info?.mirror && info.mirror.root===path?scope?.name:null;
   const name=info?.choice||alias||(scope?.project||path).split(/[\\/]/).filter(Boolean).pop()||"工作区";
   const narrow=(view.barWidth||1320)<920;
-  const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||repo?.label||"Git 分支"].filter(Boolean).join(" · ");
+  const tip=[info?.mirror?"Ferret 远端":scope?.on||"本机",path,info?.error||label].filter(Boolean).join(" · ");
   return button.max_w(narrow?185:330)
     .px(8).rounded(5).cursor_pointer().hover(x=>x.bg(t.hover))
-    .tooltip(tip).accessibility_label((scope?.agent?"新对话分支 · ":"切换 Git 分支 · ")+label)
+    .tooltip(tip).accessibility_label("Git 管理 · "+label)
     .on_mouse_down("left",e=>{view.branchAnchor=e.bounds;})
     .on_click(()=>{
       const live=gitScope();
       if(!live || live.key!==scope?.key) return;
-      const zoom=settings().zoom||1,width=364,height=branchHeight;
+      const zoom=settings().zoom||1,width=408,height=branchHeight;
       const anchor=view.branchAnchor;
       const at=anchor?{x:Math.max(4,anchor.x+anchor.width-width*zoom),
         y:Math.max(4,anchor.y-(height+8)*zoom)}:"pointer";

@@ -1,3 +1,4 @@
+import { branchLabel } from "./branch_visibility.js";
 import { fileIcon } from "./formats.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -154,7 +155,7 @@ export function changes(view,cx) {
     .child(div().min_w(0).truncate().text_ellipsis_start().font_medium()
       .tooltip(detail?title:repo?.cwd||title).child(title))
     .when(!detail && !!repo,x=>x.child(icon("branch",14,t.accent))
-      .child(div().min_w(0).truncate().text_size(12).text_color(t.accent).tooltip(repo.label).child(repo.label)))
+      .child(div().min_w(0).truncate().text_size(12).text_color(t.accent).tooltip(branchLabel(repo)).child(branchLabel(repo))))
     .child(div().flex_1())
     .when(!!s.busy,x=>x.child(icon("wait",15,t.muted)))
     .when(!s.busy,x=>x.child(action("review-refresh","refresh","","刷新变更与历史",cx=>refreshReview(view,cx))));

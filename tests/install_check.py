@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     assert original.read_text()=='{"children":[]}'
     for name in ('main.js','mod.json'):
         assert (root/'mods/studio-home'/name).read_bytes()==(Path('mods/studio-home')/name).read_bytes()
-    for name in ('changes.js','review.js','git_history.py','git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','ferret_bridge.py','transfer.js'):
+    for name in ('changes.js','branch_visibility.js','branch_ui.js','review.js','git_history.py','git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','ferret_bridge.py','transfer.js'):
         assert (root/'mods/studio'/name).is_file()
     for name in ('__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'):
         assert (root/'mods/studio/runtime'/name).is_file()

@@ -1,3 +1,5 @@
+import { gitRow, gitTabs } from "./branch_ui.js";
+import { branchLabel, closedNames, setBranchClosed } from "./branch_visibility.js";
 import { initLaunch, launchMenu, launchTarget } from "./launch.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
@@ -21,10 +23,10 @@ export function initBranches(view,options,cx) {
   view.scope=w?{cwd:w.folder,on:w.machine||null,space:w.spaceId,agent:true}:gitScope();
   view.handle=cx.focus_handle();
   view.handle.focus();
-  view.search=InputState.new({placeholder:"搜索分支，或输入新分支名"});
+  view.search=InputState.new({placeholder:"搜索分支"});
   view.search.on("change",(_,cx)=>{view.warning=null;cx.notify();});
   view.search.on("submit",(_,cx)=>{
-    if(view.busy || !view.info?.repo || view.picker) return;
+    if(view.busy || !view.info?.repo || view.picker || view.showClosed) return;
     const query=view.search.value().trim();
     const row=view.rows.find(item=>item.name===query && !item.remote);
     if(row) change(view,row,cx);
@@ -85,13 +87,14 @@ function unavailable(view,row) {
 function change(view,row,cx) {
   if(view.busy || !here(view) || unavailable(view,row)) return;
   const repo=view.info.repo;
+  if(view.showClosed || closedNames(repo).has(localName(row))) return;
   if(isolated(view)) {
     if(view.flow) return;
     const commit=repo.branch?view.rows.find(r=>r.current)?.oid:repo.head;
     if(!commit) {view.warning="请先完成首次 Git 提交";return;}
     const flow=view.flow={
       selection:{repo,row,commit,name:localName(row)},
-      valid:()=>view.flow===flow && here(view),
+      valid:()=>view.flow===flow && here(view) && !closedNames(repo).has(localName(row)),
       back:cx=>{
         flow.closed=true;
         view.flow=null;
@@ -123,33 +126,52 @@ function change(view,row,cx) {
   });
 }
 
-function rowButton(id,glyph,title,note,tip,fn,active=false) {
-  const t=theme(),color=active?t.accent:fn?t.foreground:t.muted;
-  return h_flex().id(id).h(34).flex_none().px(10).gap(9).items_center().rounded(7)
-    .when(active,x=>x.bg(t.selected)).tooltip(tip).accessibility_label(tip)
-    .when(!!fn,x=>x.cursor_pointer().hover(el=>el.bg(t.hover)).on_click((_,cx)=>fn(cx)))
-    .child(icon(glyph,15,active?t.accent:t.muted))
-    .child(div().flex_1().min_w(0).truncate().text_color(color).child(title))
-    .when(!!note,x=>x.child(subtitle(note,active?t.accent:t.muted)));
-}
-
 function chooser(view) {
   const t=theme(),info=view.info,items=info.folders||[];
   const list=v_flex().id("git-folders").flex_1().min_h(0).overflow_y_scrollbar().gap(2);
   if(!items.length) return list.items_center().justify_center().gap(9)
     .child(icon("repo",25,t.muted)).child("当前目录没有 Git 仓库")
     .child(subtitle("请在终端进入项目目录后重试"));
-  return list.children(items.map((name,i)=>rowButton("repo-"+i,"repo",name,
-    name===info.choice?"已选择":"",name,cx=>load(view,cx,name),name===info.choice)));
+  return list.children(items.map((name,i)=>gitRow({id:"repo-"+i,glyph:"repo",title:name,
+    detail:name===info.choice?"已选择":"",choose:cx=>load(view,cx,name),selected:name===info.choice})));
+}
+
+function toggleClosed(view,closed) {
+  view.showClosed=closed;
+  view.search.set_value("");
+  view.warning=null;
+}
+
+function closedRows(view,list,hidden,query) {
+  const repo=view.info.repo;
+  const names=[...hidden].reverse().filter(name=>matches(name,query));
+  if(!names.length) return list.items_center().justify_center().gap(8)
+    .child(icon("branch",22,theme().muted))
+    .child(subtitle(query?"没有匹配的已关闭分支":"还没有关闭的分支"));
+  const byName=new Map([...view.rows].reverse().map(r=>[localName(r),r]));
+  for(const name of names) {
+    const ref=byName.get(name);
+    const restore=action("restore-"+name,"",ref?"重新打开":"移除记录",
+      ref?"恢复显示，不切换分支":"分支已不存在，仅移除关闭记录",()=>{
+        if(here(view) && closedNames(repo).has(name)) setBranchClosed(repo,name,false);
+      });
+    const state=!ref?"分支已移除":ref.remote?"仅远程跟踪":ref.current?"当前分支":
+      ref.occupied?"其他目录已检出":repo.mirror?"服务器分支":"本地分支";
+    const detail=[state,ref?.oid?.slice(0,7)].filter(Boolean).join(" · ");
+    list.child(gitRow({id:"closed-"+name,title:name,detail,tip:name+" · "+detail,actions:[restore]}));
+  }
+  return list;
 }
 
 function branchRows(view) {
-  const t=theme(),query=view.search.value().trim(),agent=isolated(view);
-  const list=v_flex().id("git-rows-"+query).flex_1().min_h(0).overflow_y_scrollbar().gap(2);
-  const rows=view.rows.filter(r=>matches(r.name,query));
-  if(query && !view.rows.some(r=>!r.remote && r.name===query)) {
-    list.child(rowButton("git-create","newBranch",(agent?"新建分支 ":"新建并切换到 ")+query,"","从当前 HEAD 创建 "+query,
-      cx=>change(view,{name:query,create:true},cx)));
+  const query=view.search.value().trim(),agent=isolated(view);
+  const list=v_flex().id((view.showClosed?"git-closed-rows-":"git-rows-")+query).flex_1().min_h(0).overflow_y_scrollbar().gap(2);
+  const repo=view.info.repo,hidden=closedNames(repo);
+  if(view.showClosed) return closedRows(view,list,hidden,query);
+  const rows=view.rows.filter(r=>!hidden.has(localName(r)) && matches(r.name,query));
+  if(query && !hidden.has(query) && !view.rows.some(r=>r.name===query && (!r.remote || hidden.has(localName(r))))) {
+    list.child(gitRow({id:"git-create",glyph:"newBranch",title:(agent?"新建分支 ":"新建并切换到 ")+query,
+      detail:"从当前 HEAD 创建",choose:cx=>change(view,{name:query,create:true},cx)}));
   }
   for(const remote of [false,true]) {
     const group=rows.filter(r=>r.remote===remote);
@@ -163,8 +185,16 @@ function branchRows(view) {
       const tip=[row.name,row.upstream,disabled || (reuse?"新对话将共享文件和未提交的修改":
         agent?"在此分支启动新对话":remote?"创建并切换到 "+localName(row):"切换分支")]
         .filter(Boolean).join(" · ");
-      list.child(rowButton("ref-"+row.ref,"branch",row.name,
-        note,tip,disabled?null:cx=>change(view,row,cx),row.current));
+      const name=localName(row),actions=[];
+      if(!view.workspace && !row.unborn && !["main","master","HEAD"].includes(name)) {
+        actions.push(action("close-"+row.ref,"","关闭","关闭分支 "+name+"，保留对话和 Git 数据",()=>{
+          if(!here(view)) return;
+          setBranchClosed(repo,name,true);
+          view.search.set_value("");
+        }));
+      }
+      list.child(gitRow({id:"ref-"+row.ref,title:row.name,detail:note,tip,selected:row.current,
+        choose:disabled?null:cx=>change(view,row,cx),actions}));
     }
   }
   return list;
@@ -176,21 +206,23 @@ export function branchMenu(view) {
   const path=repo?.cwd||view.mirror?.root||scope?.cwd||"";
   const place=(view.mirror?"Ferret 远端":scope?.on||"本机")+" · "+(scope?.project||path);
   const warning=(!here(view)?stale:view.warning);
-  const box=v_flex().w_full().h(branchHeight).p(10).gap(7).bg(t.popover).text_color(t.foreground).text_size(13)
+  const hidden=repo?closedNames(repo):new Set();
+  const box=v_flex().w_full().h(view.workspace?380:branchHeight).p(12).gap(8).bg(t.popover).text_color(t.foreground).text_size(13)
     .id("branch-menu").track_focus(view.handle);
   box.child(h_flex().items_center().h(30).px(5).gap(8).flex_none()
     .child(icon(view.picker?"repo":"branch",17,t.accent))
-    .child(div().flex_1().font_semibold().text_size(15).child(view.picker?"选择仓库":view.mirror?"远端 Git 分支":isolated(view)?"新对话分支":"Git 分支"))
-    .when(!!repo && !view.picker,x=>x.child(div().max_w(144).truncate().text_color(t.accent).child(repo.label)))
+    .child(div().flex_1().font_semibold().text_size(15).child(view.picker?"选择仓库":view.workspace?"新对话分支":view.mirror?"远端 Git 分支":"Git 管理"))
+    .when(!!repo && !view.picker && !view.workspace,x=>x.child(div().max_w(144).truncate().text_color(t.accent).child(branchLabel(repo))))
     .when(!view.busy && here(view),x=>x.child(action("refresh-git","refresh","","刷新分支列表",cx=>{
       refreshGit();
       load(view,cx,view.picker?null:scope.choice);
     })))
     .child(action("close-git","close","","关闭",()=>closeOverlay(view.overlay))));
-  box.child(h_flex().h(28).px(6).flex_none().items_center().gap(6)
+  box.child(h_flex().h(22).px(6).flex_none().items_center().gap(6)
+    .child(icon(scope?.on || view.mirror?"remote":"repo",14,t.muted))
     .child(div().flex_1().min_w(0).truncate().text_ellipsis_start().tooltip(path).text_size(12).text_color(t.muted).child(place))
     .when(!!info?.folders?.length && !view.picker,x=>x.child(action("git-repos","switchRepo","换仓库","选择其他仓库",
-      ()=>{view.picker=true;view.warning=null;}))));
+      ()=>{view.picker=true;view.showClosed=false;view.warning=null;}))));
   if(view.busy) return box.child(line()).child(h_flex().flex_1().items_center().justify_center().gap(8)
     .child(icon("wait",16,t.accent)).child(subtitle(view.busy)));
   if(warning) {
@@ -203,15 +235,20 @@ export function branchMenu(view) {
   }
   if(!info || !here(view)) return box;
   if(view.picker) return box.child(line()).child(chooser(view));
-  const hint=!repo.branch?"当前 HEAD 已分离，可新建分支保留提交":view.dirty===null?"无法确认工作区状态":
+  if(!view.workspace) {
+    const visible=view.rows.filter(row=>!hidden.has(localName(row))).length;
+    box.child(gitTabs(!!view.showClosed,visible,hidden.size,closed=>toggleClosed(view,closed)));
+  }
+  const hint=view.showClosed?"关闭仅隐藏分支":!repo.branch?"当前 HEAD 已分离":view.dirty===null?"工作区状态未知":
     view.dirty?"有未提交的更改":"工作区干净";
-  return box.child(h_flex().h(33).flex_none().px(10).gap(8).items_center().rounded(7).border_1().border_color(t.border)
+  const help=view.showClosed?"重新打开不会切换分支":view.workspace?"选择分支后启动新对话":
+    isolated(view)?"输入新名称可创建分支":"切换会影响同目录的对话";
+  const glyph=view.showClosed?"help":view.dirty===false?"clean":"dirty";
+  return box.child(h_flex().h(34).flex_none().px(10).gap(8).items_center().rounded(8).border_1().border_color(t.border)
     .bg(t.chrome).child(icon("search",15,t.muted))
     .child(Input.new(view.search).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground)))
     .child(branchRows(view)).child(line())
-    .when(!warning,x=>x.child(h_flex().h(28).flex_none().px(8).gap(8).items_center()
-      .child(icon(view.dirty===false?"clean":"dirty",14,view.dirty===false?t.done:t.blocked))
-      .child(subtitle(hint))
-      .child(div().flex_1())
-      .child(subtitle(isolated(view)?"选择分支后启动新对话":"同一目录的对话共用分支"))));
+    .child(h_flex().h(22).flex_none().px(6).gap(6).items_center()
+      .child(icon(glyph,14,view.showClosed?t.muted:view.dirty===false?t.done:t.blocked))
+      .child(subtitle(hint)).child(div().flex_1()).child(subtitle(help)));
 }

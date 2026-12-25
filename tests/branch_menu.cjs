@@ -80,10 +80,10 @@ function click(view,id,api) {
   cx.sleep=async()=>{};
   const status=bundle(["branch_status"],{...host,locate:gitAPI.locate},
     "gitScope,chooseRepo,watchGit,refreshGit,branchHeight");
-  const api=bundle(["branches"],{...gitAPI,...status,theme:()=>({}),
+  const api=bundle(["branch_visibility","branch_ui","branches"],{...host,...gitAPI,...status,theme:()=>({}),
     div:widget,h_flex:widget,v_flex:widget,icon:widget,closeOverlay(){},notify(){},
     InputState:{new:()=>input},Input:{new:widget},
-    action:(id,glyph,label,tip,fn)=>{clicks.set(id,(_,cx)=>fn(cx));return widget();}
+    action:(id,glyph,label,tip,fn)=>{texts.push(label);clicks.set(id,(_,cx)=>fn(cx));return widget();}
   },"initBranches,branchMenu");
   const review=bundle(["review"],{...host,...status,locate:gitAPI.locate,
     appHome:()=>process.cwd(),readTextFile:file=>fs.readFileSync(file,"utf8"),
@@ -116,7 +116,7 @@ function click(view,id,api) {
   assert.equal(initial.info.repo.cwd,repo);
   clicks.clear();
   api.branchMenu(initial);
-  assert(texts.includes("同一目录的对话共用分支"));
+  assert(texts.includes("Git 管理") && clicks.has("git-closed"));
   for(const id of ["git-worktrees","git-copy-path","git-follow"]) assert(!clicks.has(id));
   const panel={s:{changes:true},reviewTimer:true};
   async function checkReview(branch) {
@@ -153,6 +153,32 @@ function click(view,id,api) {
   git("branch","-m","topic","renamed");
   await click(outdated,"ref-refs/heads/topic",api);
   assert.match(outdated.warning,/已变化/);
+  const hidden=await popup();
+  await click(hidden,"close-refs/heads/renamed",api);
+  assert.equal(git("branch","--show-current"),"feature/新");
+  git("branch","-m","renamed","renamed-elsewhere");
+  const history=await popup();
+  await click(history,"git-closed",api);
+  texts.length=0;
+  await click(history,"restore-renamed",api);
+  assert(texts.includes("移除记录"));
+  texts.length=0;
+  api.branchMenu(history);
+  assert(texts.includes("还没有关闭的分支"));
+  assert(git("branch","--list","renamed-elsewhere"));
+  const closed=await popup();
+  const refs=git("show-ref");
+  await click(closed,"close-refs/heads/renamed-elsewhere",api);
+  await click(closed,"git-closed",api);
+  clicks.clear();
+  texts.length=0;
+  api.branchMenu(closed);
+  assert(!texts.includes("删除") && !texts.includes("清理"));
+  assert.deepEqual([...clicks.keys()].filter(id=>id.includes("renamed-elsewhere")),["restore-renamed-elsewhere"]);
+  await click(closed,"restore-renamed-elsewhere",api);
+  assert.equal(git("show-ref"),refs);
+  assert.equal(git("branch","--show-current"),"feature/新");
+  assert.equal(fs.readFileSync(example,"utf8"),"unsaved");
   const pending=await popup();
   input.set_value("cancelled");
   const switching=click(pending,"git-create",api);
@@ -173,5 +199,5 @@ function click(view,id,api) {
   await check("main",repo);
   assert.equal(git("branch","--show-current"),"main");
   assert.deepEqual(fs.readdirSync(root).sort(),["second",name]);
-  console.log("Shell branch switching in place, shared checkout, review, stale menu and remote routing passed");
+  console.log("Git menu, close and reopen, shared checkout, review and remote routing passed");
 })().finally(()=>fs.rmSync(root,{recursive:true,force:true})).catch(e=>{console.error(e);process.exitCode=1;});
