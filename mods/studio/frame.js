@@ -28,7 +28,7 @@ export function sidebarColors(dark,t) {
 }
 
 // Workspace and todo groups share the same full-width hover and divider.
-export const sidebarMetrics={listInset:5,buttonInset:6,actionWidth:27,rowGap:4,groupGap:2};
+export const sidebarMetrics={leftInset:10,listInset:5,buttonInset:6,actionWidth:27,rowGap:4,groupGap:2};
 
 export function sidebarDivider(colors) {
   return div().h(1).flex_none().mx(8).my(3).bg(colors.line);

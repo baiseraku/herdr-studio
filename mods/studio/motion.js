@@ -51,11 +51,14 @@ export function rail(view,terminal) {
 function measure() {
   const area=layout()?.children?.find(n=>n.id==="workspace");
   if(!area) return;
-  const [sidebar,panel,main,strip]=area.children;
+  const [sidebar,panel,main,strip,gutter]=area.children;
   const width=window.viewport_size().width/(settings().zoom||1);
-  const free=width-2*area.padding[1]-(sidebar.hidden?0:sidebar.size.px)
-    -(sidebar.hidden?1:2)*(area.gap+area.divider.width);
-  return {free:Math.round(free),panel,main,strip,area};
+  // The sidebar includes its own left margin so swipes reach the window.
+  // The fixed trailing column keeps the terminal off the opposite edge.
+  const gap=area.gap+area.divider.width;
+  const right=area.padding[1]+(gutter?gap+gutter.size.px:0);
+  const free=width-area.padding[1]-right-(sidebar.hidden?0:sidebar.size.px+gap)-gap;
+  return {free:Math.round(free),panel,main,strip,area,right};
 }
 
 function wideWidth({free,main},saved) {
@@ -165,10 +168,10 @@ export function startMotion(view,cx) {
 function shadowTail(frame) {
   const clip=div().absolute().inset_0().overflow_hidden();
   if(!frame) return clip;
-  const {area,free,panel,main}=frame;
+  const {area,free,panel,main,right}=frame;
   const preview=layoutOptions().card_shadow==="preview";
   if(preview?panel.hidden:main.hidden) return clip;
-  const [gap,right]=area.padding;
+  const [gap]=area.padding;
   const split=panel.hidden?0:panel.size.px??wideWidth(frame,panel);
   const width=preview?split:free-split+(panel.hidden?area.gap+area.divider.width:0);
   const offset=preview?right+free-split+area.gap+area.divider.width:right;

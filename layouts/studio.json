@@ -68,10 +68,10 @@
           "id": "sidebar",
           "type": "column",
           "size": {
-            "px": 218
+            "px": 228
           },
-          "min": 192,
-          "max": 420,
+          "min": 202,
+          "max": 430,
           "children": [
             {
               "id": "brand",
@@ -192,6 +192,14 @@
           "radius": 16,
           "background": "surface",
           "padding": 0
+        },
+        {
+          "id": "right-gutter",
+          "type": "column",
+          "size": { "px": 1 },
+          "min": 1,
+          "max": 1,
+          "children": []
         }
       ],
       "divider": {
@@ -202,7 +210,7 @@
       },
       "padding": [
         10,
-        10
+        0
       ],
       "gap": 10,
       "min": 160

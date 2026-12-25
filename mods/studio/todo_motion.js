@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, Popup } from "gpui-base";
 import { settings } from "herdr";
+import { sidebarMetrics } from "./frame.js";
 
 const previewDelay=320;
 
@@ -95,11 +96,11 @@ export function triggerToss(view,card,index,cx) {
 }
 
 function deckWidth(view) {
-  return view.todoDeckWidth||Math.max(160,(view.sideWidth||218)-14);
+  return view.todoDeckWidth||Math.max(160,(view.sideWidth||218)-2*deckInset);
 }
 
-function tossOverlay(toss,width,renderCard,travel=width) {
-  return div().id("todo-toss-"+toss.seq).absolute().top(0).left(toss.thrown?travel+8:0).w(width)
+function tossOverlay(toss,width,renderCard,travel) {
+  return div().id("todo-toss-"+toss.seq).absolute().top(0).left(toss.thrown?travel:0).w(width)
     .transition("left",{duration:210,easing:"ease-in-out"})
     .child(renderCard(toss.card,null));
 }
@@ -107,7 +108,10 @@ function tossOverlay(toss,width,renderCard,travel=width) {
 // Native scroll and horizontal clipping also mask shadows below the last
 // row. Reserve the entire blur in both layouts, including during the fold.
 export const listShadowInset=3;
-export const shadowSides=6;
+export const bodyMargin=2;
+const deckInset=sidebarMetrics.listInset+bodyMargin;
+export const clipLeft=sidebarMetrics.leftInset+deckInset;
+export const clipRight=deckInset;
 export const shadowSpace=16;
 export const listTop=2;
 const cardHeight=47,rowStep=52;
@@ -116,7 +120,7 @@ export function todoTossRow(view,toss,renderCard) {
   const width=deckWidth(view)-2*listShadowInset;
   return div().id("todo-toss-slot-"+toss.seq).relative().w_full()
     .h(toss.collapse?0:47).flex_none().transition("height",{duration:170,easing:"ease-out"})
-    .child(tossOverlay(toss,width,renderCard));
+    .child(tossOverlay(toss,width,renderCard,width+listShadowInset+clipRight+shadowSpace));
 }
 
 export const deckHeight=count=>count>0?cardHeight+shadowSpace:0;
@@ -132,13 +136,13 @@ const edge=8;
 const foldMs=380;
 const clamp=value=>Math.max(0,Math.min(1,value));
 function deckLayer(card,slot,layout,content) {
-  const {phase,shift,width,backs,dragging,fold,open,t}=layout;
+  const {phase,shift,width,backs,dragging,fold,open,t,travel}=layout;
   const position=slot+shift;
   const depth=Math.max(0,Math.min(backs,position));
   const hidden=clamp(position-backs);
   const inset=Math.round(2.5*depth);
   const face=width-backs*edge;
-  const left=position<0?position*(face+8):depth*20-hidden*14;
+  const left=position<0?position*travel:depth*20-hidden*14;
   const span=face-depth*12-hidden*28;
   const id="todo-stack-"+(phase+slot)+"-"+card.id;
   const slide=fold?{duration:foldMs,easing:"ease-in-out"}:
@@ -168,16 +172,14 @@ export function todoDeck(view,rows,index,t,renderCard,onWheelFlip) {
   const count=rows.length+(toss && !toss.collapse?1:0);
   const backs=backCount(rows.length);
   const faceWidth=width-backs*edge;
-  const shift=drag?.browse?drag.shift/(faceWidth+8):0;
+  // Park the previous card and its shadow completely outside the window.
+  const travel=faceWidth+clipLeft+shadowSpace;
+  const shift=drag?.browse?drag.shift/travel:0;
   const open=fold?.open;
-  const layout={phase,shift,width,backs,dragging:!!drag?.browse,fold,open,t};
+  const layout={phase,shift,width,travel,backs,dragging:!!drag?.browse,fold,open,t};
   const deck=div().relative().id("todo-deck").flex_none().w_full()
     .when(!fold,x=>x.h(deckHeight(count)))
     .when(!!fold,x=>x.h_full())
-    .on_size_change((size,cx)=>{
-      const w=Math.round(size.width/(settings().zoom||1));
-      if(w>0 && w!==view.todoDeckWidth) {view.todoDeckWidth=w;cx.notify();}
-    })
     .on_scroll_wheel((e,cx)=>{
       if(fold || view.todoBusy || view.todoDrag || view.todoToss || rows.length<2) return;
       const {x=0,y=0}=e.delta;
@@ -202,15 +204,14 @@ export function todoDeck(view,rows,index,t,renderCard,onWheelFlip) {
   const last=fold?Math.min(rows.length-1,Math.ceil(fold.height/rowStep)-1):backs?backs+1:0;
   for(let k=last;rows.length && k>=(!fold && backs?-1:0);k--) {
     const card=rows[(index+k+rows.length)%rows.length];
-    const active=!fold && k===0?{rows,index,expanded:false,width:faceWidth}:null;
+    const active=!fold && k===0?{rows,index,expanded:false,width:faceWidth,travel}:null;
     deck.child(deckLayer(card,k,layout,renderCard(card,active,true)));
   }
   if(toss && !toss.collapse) {
-    deck.child(tossOverlay(toss,width-backCount(count)*edge,renderCard,width));
+    deck.child(tossOverlay(toss,width-backCount(count)*edge,renderCard,width+clipRight+shadowSpace));
   }
-  // Clip outgoing cards at the sidebar edge, outside the shadow's blur.
-  return div().absolute().left(-shadowSides).right(-shadowSides).top(0).bottom(0)
-    .px(shadowSides).overflow_hidden().child(deck);
+  return div().absolute().inset_0()
+    .pl(clipLeft).pr(clipRight).overflow_hidden().child(deck);
 }
 
 // Keep the deck mounted until all its cards reach their list bounds.

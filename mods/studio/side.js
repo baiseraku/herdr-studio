@@ -205,7 +205,8 @@ export function brand() {
   const lights=win?.platform==="macos" && !win.fullscreen && win.titlebar==="none" && tree?.traffic_lights;
   const zoom=pref.zoom||1;
   const padding=area?.padding||[0,0];
-  const offset=lights?Math.max(6,(lights[0]+73)/zoom-padding[1]):6;
+  const start=sidebarMetrics.leftInset+6;
+  const offset=lights?Math.max(start,(lights[0]+73)/zoom-padding[1]):start;
   const hidden=area?.children?.find(n=>n.id==="preview")?.hidden || shared("studio.compact")?.active==="terminal";
   return h_flex().relative().size_full().items_center().pl(offset).pr(4).gap(5)
     .when(!!lights,x=>x.child(glass(lights,padding,zoom,win.active,pref.dark)))
@@ -319,8 +320,8 @@ export function sidebar(view) {
   }
   view.workspaceNaturalHeight=wsHeight;
   return v_flex().size_full().text_size(13).text_color(t.foreground)
-    .id("studio-sidebar").on_size_change((size,cx)=>{
-      const width=size.width/(pref.zoom||1);
+    .pl(sidebarMetrics.leftInset).id("studio-sidebar").on_size_change((size,cx)=>{
+      const width=size.width/(pref.zoom||1)-sidebarMetrics.leftInset;
       if(width!==view.sideWidth) {view.sideWidth=width;cx.notify();}
     })
     .when(running.length>0,x=>x.child(activityList(t,running,colors)))

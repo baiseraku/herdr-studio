@@ -32,7 +32,8 @@ for (const zoom of [1,1.5,2]) {
   const {slot}=api('web','slot',{
     moving:false,host:()=>({visible:true}),settings:()=>({zoom}),
     layout:()=>JSON.parse(fs.readFileSync("layouts/studio.json","utf8")),
-    shared:k=>k==="layout"?"studio":237*zoom,
+    // The measured brand width now includes the 10px window inset.
+    shared:k=>k==="layout"?"studio":(237+10)*zoom,
     window:{viewport_size:()=>({width:1469,height:827}),bounds:()=>({x:12,y:33})}
   });
   const bounds=slot({s:html,extraTop:32},"fixture",{width:600,height:300,top:90});

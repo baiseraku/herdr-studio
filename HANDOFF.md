@@ -1,8 +1,13 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 14:40:53 +08:00**
+最后更新 **2026-12-25 15:24:11 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 15:24:11 +08:00** 本次 main 提交修复了待办左侧阴影和横滑裁剪，已在本机热装。接手运行 `node tests/todos.cjs`。
+  - Herdr 原生侧栏会裁掉工作区外边距。`layouts/studio.json` 将左侧 10px 移入侧栏，`side.js` 按内容区判断宽窄，`motion.js` 计入右侧固定留白。该机侧栏总宽 247px，内容保持 237px。右侧终端距窗口 12px。
+  - `todos.js` 统一在全宽容器测量，防止滚动列表重复扣除边距。`todo_motion.js` 与 `todo_drop.js` 让滑出的卡片连同阴影完全离开窗口，向右删除止于侧栏右边界。隔离实窗用示例卡片模拟左右拖动、展开和删除，见 .cache/todo-stack/custom/edges.png，旧版见 .cache/todo-stack/edge-before/edges.png。
+  - `bash tests/run.sh` 已在沙箱外通过（log/todo-edge-full.log）。源码和安装版 herdr-app check 均通过，运行状态 errors 为空。install.deploy 仅热更新 7 个文件，备份 ~/.config/herdr-app/backups/studio-install-df7cd2fb50e5496ea3466e0d458f6fa8。
 
 - **2026-12-25 14:40:53 +08:00** 待办卡片修复随本次 main 提交交付。操作说明见 [TODOS.md](TODOS.md)，复测运行 `node tests/todos.cjs`。完整测试见本机 log/todo-flow-tests.log，提交前导入、待办与侧栏测试再次通过。
 

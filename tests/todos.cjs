@@ -139,10 +139,24 @@ async function main() {
   const layer=(slot,card)=>get("todo-stack-"+slot+"-"+card.id);
   const deck=()=>get("todo-deck").children.map(x=>x.props);
   const edge=item=>item.left+item.w;
+  const area=JSON.parse(fs.readFileSync("layouts/studio.json")).children[0];
+  assert.equal(area.padding[1],0);
+  const sidebarWidth=area.children[0].size.px;
+  function checkMask(expanded=false) {
+    const wrap=get("todo-body-wrap"),mask=wrap.children[0].props;
+    const inset=get("todo-panel").px;
+    assert.equal(10+inset+wrap.ml,0);
+    assert.equal(inset+wrap.mr,0);
+    assert.equal(mask.pl,expanded?20:17);
+    assert.equal(mask.pr,expanded?10:7);
+    wrap.on_size_change({width:sidebarWidth},cx);
+    assert.equal(v.todoDeckWidth,204);
+  }
   const settled=()=>{
     const [waiting,far,near,front,previous]=deck();
     assert.deepEqual([edge(far),edge(near),edge(front)],[204,196,188]);
-    assert(edge(waiting)<edge(front) && edge(previous)<0);
+    checkMask();
+    assert(edge(waiting)<edge(front) && edge(previous)<=-17-16);
     for(const item of [far,near,front]) {
       assert.equal(item.h+2*item.top,47);
       assert(item.leftMotion && item.widthMotion && "shadow_md" in item);
@@ -214,6 +228,7 @@ async function main() {
   const finishFold=async()=>{await flush(30);await flush(450);};
   await finishFold();
   const list=()=>get("todo-list").children.map(x=>x.props);
+  checkMask(true);
   assert(get("todo-list").pb>=16);
   assert.deepEqual(list().map(x=>x.id),[second,third,first].map(c=>"todo-"+c.id));
   click("todo-title");assert.equal(v.todoTop,second.id);
@@ -248,8 +263,9 @@ async function main() {
   const expToss=v.todoToss.seq;
   assert.equal(get("todo-toss-slot-"+expToss).h,47);
   assert.equal(get("todo-toss-"+expToss).left,0);
+  assert.equal(get("todo-toss-"+expToss).w,198);
   await flush(40);
-  assert(get("todo-toss-"+expToss).left>204);
+  assert(get("todo-toss-"+expToss).left>=sidebarWidth-20+16);
   assert.equal(get("todo-toss-"+expToss).top,0);
   assert.equal(get("todo-toss-"+expToss).opacityMotion,undefined);
   assert.equal(get("todo-toss-"+expToss).leftMotion.easing,"ease-in-out");
@@ -385,7 +401,7 @@ async function main() {
   const last="todo-toss-"+v.todoToss.seq;
   await flush(40);
   assert.equal(get(last).top,0);
-  assert(get(last).left>204);
+  assert(get(last).left>=sidebarWidth-17+16);
   await flush(250);
   assert.equal(get("todo-body-wrap").h,0);
   await flush(450);

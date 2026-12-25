@@ -44,7 +44,9 @@ const settle=async toggle=>{
   while(pending.length) await Promise.all(pending.splice(0));
   assert.equal(saved.active,"preview");assert(terminal.hidden);assert(!moving());
   width=1010;await settle();assert.equal(saved.active,"preview");
-  assert.equal(preview.size.px,1010-side.size.px-42-44);
+  // Original sidebar content (218), left inset (10), two dividers with
+  // their gaps (22), a fixed right gutter (12) and the narrow rail (44).
+  assert.equal(preview.size.px,1010-218-10-22-12-44);
   // Reload in a narrow window, then reverse a transition before it ends.
   view={};await settle();assert(terminal.hidden);
   adapt(view,cx,"toggle");await settle(true);assert(terminal.hidden);

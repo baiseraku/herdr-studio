@@ -142,7 +142,7 @@ export function watchTodoDrag(view,root) {
       if(!drag.browse && Math.abs(dy)>Math.abs(dx)) return;
       drag.browse=true;
       if(deck.rows.length<2) return;
-      const travel=deck.width+8;
+      const travel=deck.travel;
       const shift=Math.max(-travel,Math.min(travel,Math.round(dx/zoom/3)*3));
       if(shift===drag.shift) return;
       drag.shift=shift;

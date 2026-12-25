@@ -4,7 +4,7 @@ import { notify, settings, theme } from "herdr";
 import { action, icon } from "./ui.js";
 import { frameTheme, sidebarColors, sidebarMetrics, sidebarDivider, sidebarGroupRow } from "./frame.js";
 import { watchTodoDrag, fillTodo, grabTodo, flipTodo } from "./todo_drop.js";
-import { todoBudget, clearTodoPreview, bindTodoHover, todoPreview, triggerToss, deckHeight, todoDeck, listShadowInset, listTop, shadowSpace, shadowSides, todoTossRow, toggleTodoDeck, panelMotion } from "./todo_motion.js";
+import { todoBudget, clearTodoPreview, bindTodoHover, todoPreview, triggerToss, deckHeight, todoDeck, listShadowInset, listTop, shadowSpace, bodyMargin, clipLeft, clipRight, todoTossRow, toggleTodoDeck, panelMotion } from "./todo_motion.js";
 
 const editorContext="StudioTodoEditor",saveAction="studio_todo_save";
 const todoStore="studio.todos.v1";
@@ -257,12 +257,9 @@ function todoCard(view,card,t,deck,layered=false) {
 function todoExpandedList(view,rows,t,editorH) {
   const toss=view.todoToss;
   const renderCard=(c,d)=>todoCard(view,c,t,d);
-  const list=v_flex().id("todo-list").absolute().left(-shadowSides).right(-shadowSides).top(0).bottom(0)
-    .gap(5).px(listShadowInset+shadowSides).pt(listTop).pb(shadowSpace).overflow_y_scrollbar()
-    .on_size_change((size,cx)=>{
-      const w=Math.round(size.width/(settings().zoom||1))-2*shadowSides;
-      if(w>0 && w!==view.todoDeckWidth) {view.todoDeckWidth=w;cx.notify();}
-    });
+  const list=v_flex().id("todo-list").size_full()
+    .gap(5).pl(listShadowInset+clipLeft).pr(listShadowInset+clipRight)
+    .pt(listTop).pb(shadowSpace).overflow_y_scrollbar();
   if(view.todoEdit && !view.todoEdit.text) list.child(todoEditor(view,t,editorH));
   for(let i=0;i<rows.length;i++) {
     if(toss && toss.index===i) list.child(todoTossRow(view,toss,renderCard));
@@ -323,7 +320,7 @@ export function todoStack(view,t,colors) {
       .when(interactive && !!countLabel,x=>x.child(div().min_w(0).truncate().text_size(11).child(countLabel)))
       .when(interactive && !history && rows.length && (expanded || rows.length===1 || view.sideWidth>244),x=>x.child(icon(expanded?"showMore":"showLess",13,t.muted))));
   const budget=todoBudget(view);
-  const wrap=height=>v_flex().relative().id("todo-body-wrap").mt(groupGap).mx(2).min_h(0).h(height)
+  const wrap=height=>v_flex().relative().id("todo-body-wrap").mt(groupGap).mx(bodyMargin).min_h(0).h(height)
     .transition("height",panelMotion(view));
   if(choice) {
     bar.child(action("todo-dismiss","close","","取消填入",()=>{view.todoChoice=null;},false,t).size(actionWidth));
@@ -360,7 +357,14 @@ export function todoStack(view,t,colors) {
   }
   const renderDeck=()=>todoDeck(view,rows,index,t,
     (c,d,layered)=>todoCard(view,c,t,d,layered),(step,cx)=>flipTodo(view,rows,index,step,cx));
-  if(view.todoFold) return box.child(wrap(view.todoFold.open?view.todoFold.height:deckHeight(1)).child(renderDeck()));
+  // The scrollbar clips to its parent. Give both modes the entire sidebar
+  // and measure that same viewport throughout the fold and the exit.
+  const viewport=height=>wrap(height).ml(bodyMargin-clipLeft).mr(bodyMargin-clipRight)
+    .on_size_change((size,cx)=>{
+      const width=Math.round(size.width/(settings().zoom||1))-clipLeft-clipRight;
+      if(width>0 && width!==view.todoDeckWidth) {view.todoDeckWidth=width;cx.notify();}
+    });
+  if(view.todoFold) return box.child(viewport(view.todoFold.open?view.todoFold.height:deckHeight(1)).child(renderDeck()));
   if(expanded) {
     const editorH=Math.min(184,Math.max(158,budget.maxBody-40));
     const toss=view.todoToss;
@@ -371,12 +375,12 @@ export function todoStack(view,t,colors) {
     if(toss && !toss.collapse) naturalH+=47;
     const height=!rows.length && toss?.collapse && !view.todoEdit?0:
       Math.min(Math.max(49,naturalH),budget.maxBody);
-    return box.child(wrap(height).child(todoExpandedList(view,rows,t,editorH)));
+    return box.child(viewport(height).child(todoExpandedList(view,rows,t,editorH)));
   }
   if(rows.length || view.todoToss) {
     const count=rows.length+(view.todoToss && !view.todoToss.collapse?1:0);
     const height=deckHeight(count);
-    return box.child(wrap(height).child(renderDeck()));
+    return box.child(viewport(height).child(renderDeck()));
   }
   return box;
 }
