@@ -121,20 +121,25 @@ final class MarkWindow: NSWindow {
     }
 
     @objc func tool(_ sender: NSSegmentedControl) {
+        layerView.cancelGesture()
         layerView.finishText()
         draft.tool = PreviewAnnotationTool.allCases[sender.selectedSegment]
+        layerView.refresh()
         makeFirstResponder(layerView)
     }
     @objc func color(_ sender: NSSegmentedControl) {
+        layerView.cancelGesture()
         layerView.finishText()
         draft.color = PreviewAnnotationColor.allCases[sender.selectedSegment]
     }
     @objc func history(_ sender: NSButton) {
+        layerView.cancelGesture()
         layerView.finishText()
         switch sender.tag { case 0: draft.undo(); case 1: draft.redo(); default: draft.clear() }
         layerView.refresh()
     }
     @objc func commit() {
+        layerView.cancelGesture()
         layerView.finishText()
         guard let marks = draft.pages[0], !marks.isEmpty else { NSSound.beep(); return }
         guard let result = flatten(bitmap, marks) else { exit(2) }
@@ -143,6 +148,11 @@ final class MarkWindow: NSWindow {
         exit(0)
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if layerView.isEditingText,
+           event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}" {
+            layerView.finishText(commit: false)
+            return true
+        }
         if firstResponder is NSTextView,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
            let key = event.charactersIgnoringModifiers?.lowercased(),
@@ -207,7 +217,7 @@ private func installEditMenu() -> NSMenu {
         let window = MarkWindow(image,title: args[2])
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.layerView)
-        app.activate()
+        app.activate(ignoringOtherApps: true)
         app.run()
     }
 }

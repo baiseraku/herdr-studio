@@ -75,10 +75,34 @@ loading.s={path:"notes.txt",data:{text:"same"},editor:{set_value:v=>shown=v},pag
     view.list({spawn:f=>pending=f({notify(){}})});
     await pending;
     assert.deepEqual(view.s.entries,['dfolder','freadme']);
-    let cancelled=0;
+    let cancelled=0,releasedHandles=0,clearedGesture="untouched";
     view.gitTimer={cancel:()=>cancelled++};
     view.close();
     assert.equal(cancelled,1);
+    const {Studio:CloseStudio}=api('main','Studio',{
+      View:class {},
+      shared:k=>k==="studio.todoGesture"?{token:"tok-1"}:null,
+      setShared:(k,v)=>{if(k==="studio.todoGesture") clearedGesture=v;},
+      live:()=>true
+    });
+    const cv=new CloseStudio();
+    cv.gitTimer={cancel:()=>cancelled++};
+    cv.todoHoverTimer={cancel:()=>cancelled++};
+    cv.editFocus={release:()=>releasedHandles++};
+    cv.handle={release:()=>releasedHandles++};
+    cv.flow={handle:{release:()=>releasedHandles++}};
+    cv.todoDrag={token:"tok-1"};
+    let liveNotifies=0;
+    cv.s={path:"index.html",interactive:true};
+    cv.load({notify:()=>liveNotifies++},"select");
+    assert.equal(liveNotifies,0);
+    cv.load({notify:()=>liveNotifies++},"render");
+    assert.equal(liveNotifies,1);
+    cv.close();
+    assert.equal(cancelled,3);
+    assert.equal(releasedHandles,3);
+    assert.equal(clearedGesture,null);
+    assert.equal(cv.todoDrag,null);
     console.log("Symlink directories excluded and status timers cancelled");
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});

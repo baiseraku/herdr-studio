@@ -13,6 +13,17 @@ import time
 import uuid
 
 AGENTS = ("codex", "agy", "mcode")
+_GETPEEREID = None
+
+
+def _getpeereid():
+    global _GETPEEREID
+    if _GETPEEREID is None:
+        fn = ctypes.CDLL(None).getpeereid
+        fn.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+        fn.restype = ctypes.c_int
+        _GETPEEREID = fn
+    return _GETPEEREID
 
 
 class StoreError(Exception):
@@ -207,8 +218,11 @@ def mutate_instance(key, fn):
     path = registry_path()
     with locked(path.with_suffix(".lock"), wait=True):
         doc = _load_doc(path)
+        before = json.dumps(doc["instances"], ensure_ascii=False, allow_nan=False, sort_keys=True)
         result = fn(doc["instances"], key)
-        write_file(path, doc)
+        after = json.dumps(doc["instances"], ensure_ascii=False, allow_nan=False, sort_keys=True)
+        if after != before:
+            write_file(path, doc)
         return result
 
 
@@ -256,13 +270,16 @@ def register_codex_session(instance_id, session_id, cwd=None, herdr_address=None
         row.setdefault("sessionId", None)
         address = (herdr_address or row.get("herdrAddress")
                    or os.getenv("HC_TERMINAL_ID") or os.getenv("HERDR_PANE_ID"))
+        final_child_pid = child_pid if child_pid is not None else row.get("childPid")
         row.update(
             instanceId=k,
             cwd=str(cwd or row.get("cwd") or os.getcwd()),
             herdrAddress=address,
             launcherPid=launcher_pid or row.get("launcherPid"),
-            childPid=child_pid if child_pid is not None else row.get("childPid"),
+            childPid=final_child_pid,
         )
+        if row.get("state") in ("starting", "running") or (final_child_pid and final_child_pid != 0):
+            row.pop("studioSleep", None)
         entries[k] = row
         return row
 
@@ -275,7 +292,7 @@ def peer_uid(conn):
         raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         return int.from_bytes(raw[4:8], "little", signed=True)
     uid, gid = ctypes.c_uint(), ctypes.c_uint()
-    if ctypes.CDLL(None).getpeereid(conn.fileno(), ctypes.byref(uid), ctypes.byref(gid)):
+    if _getpeereid()(conn.fileno(), ctypes.byref(uid), ctypes.byref(gid)):
         raise StoreError("peer_rejected")
     return uid.value
 

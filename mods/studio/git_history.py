@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import stat
 import subprocess
 import sys
 import time
@@ -22,7 +23,8 @@ def read_git(folder, args, timeout=8, allow_one=False, limit=4_000_000, errors='
     env.update(GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', LC_ALL='C')
     cmd = ['git', '--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
            '-c', 'core.quotePath=false', '-c', 'diff.autoRefreshIndex=false',
-           '-c', 'diff.suppressBlankEmpty=false', '-c', 'log.showSignature=false', *args]
+           '-c', 'diff.suppressBlankEmpty=false', '-c', 'diff.submodule=short',
+           '-c', 'log.showSignature=false', *args]
     # Stream stdout and abort immediately on overflow rather than filling /tmp.
     proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -89,7 +91,7 @@ def comparison(folder, group, sha):
         if len(parents) == 1:
             # rev-list drops parents at a shallow boundary. The original
             # commit header still distinguishes it from a true root.
-            raw = read_git(folder, ['cat-file', 'commit', sha])
+            raw = read_git(folder, ['cat-file', 'commit', sha], errors='replace')
             if any(line.startswith('parent ') for line in raw.partition('\n\n')[0].splitlines()):
                 raise ReviewError('浅克隆缺少父提交，无法比较此版本')
         # Merge commits use the first parent. A root commit has no parent.
@@ -104,7 +106,7 @@ def comparison(folder, group, sha):
 
 def changed(folder, group, sha=''):
     args = comparison(folder, group, sha)
-    fields = read_git(folder, args + ['--raw', '--find-renames', '--']).split('\0')
+    fields = read_git(folder, args + ['--raw', '--find-renames', '--'], errors='replace').split('\0')
     files = {}
     i = 0
     while i < len(fields) and fields[i].startswith(':'):
@@ -136,6 +138,23 @@ def check_path(name):
         raise ReviewError('敏感文件不提供差异预览')
 
 
+def safe_regular_file(folder, rel_path):
+    cur = folder
+    for part in rel_path.split('/'):
+        cur = cur / part
+        if cur.is_symlink():
+            return None
+    try:
+        st = os.lstat(cur)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        resolved = cur.resolve(strict=True)
+        resolved.relative_to(folder.resolve())
+    except (OSError, ValueError):
+        return None
+    return st
+
+
 def patch(folder, query):
     row = query['file']
     group, path = row['group'], row['path']
@@ -145,12 +164,12 @@ def patch(folder, query):
     args = comparison(folder, group, query.get('sha', ''))
     args += ['--patch', '--unified=3']
     if group == 'new':
-        file = folder/path
-        if not file.is_file() or file.resolve() != file:
+        st = safe_regular_file(folder, path)
+        if st is None:
             raise ReviewError('此路径无法安全预览')
-        if file.stat().st_size > 2_000_000:
+        if st.st_size > 2_000_000:
             raise ReviewError('新文件过大，请单独打开')
-        listed = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z', '--', path])
+        listed = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z', '--', path], errors='replace')
         if listed != path+'\0':
             raise ReviewError('文件状态已变化，请刷新')
         args += ['--', '/dev/null', './'+path]
@@ -206,7 +225,7 @@ def review(folder, query, head):
         for group, title in [('work','未暂存'),('index','已暂存'),('new','未跟踪')]:
             try:
                 if group == 'new':
-                    names = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z'], timeout=4)
+                    names = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z'], timeout=4, errors='replace')
                     data[group] = [dict(path=p, group='new', kind='?') for p in names.split('\0') if p]
                 else:
                     data[group] = changed(folder, group)
@@ -222,13 +241,30 @@ def review(folder, query, head):
         return dict(error='读取 Git 超时或内容无法解析，请刷新重试')
 
 
+def head_state(folder):
+    try:
+        lines = read_git(folder, ['rev-parse', '--absolute-git-dir', 'HEAD^{commit}',
+                                  '--symbolic-full-name', 'HEAD']).splitlines()
+        if len(lines) == 3:
+            git_dir, head, sym = lines
+            return head, git_dir, (head if sym == 'HEAD' else sym)
+    except ReviewError:
+        pass
+    git_dir = read_git(folder, ['rev-parse', '--absolute-git-dir']).strip()
+    sym = read_git(folder, ['symbolic-ref', '-q', 'HEAD'], allow_one=True).strip()
+    head = read_git(folder, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], allow_one=True).strip()
+    return head, git_dir, (sym or head)
+
+
 def review_main():
     query = json.loads(sys.argv[1])
     folder = Path.cwd().resolve()
     try:
-        head = read_git(folder, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], allow_one=True).strip()
+        head, git_dir, ref = head_state(folder)
         data = review(folder, query, head)
         data['head'] = head
+        data['gitDir'] = git_dir
+        data['ref'] = ref
     except (ReviewError, OSError, subprocess.TimeoutExpired):
         data = dict(error='无法读取 Git 仓库')
     print(json.dumps(data, ensure_ascii=False))

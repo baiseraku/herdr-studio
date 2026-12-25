@@ -65,7 +65,7 @@ function dragEvents(view,list,rows) {
     view.workspaceDrag=null;
     if(!view.workspaceMoved) return;
     land(view,drag.id,cx);
-    if(over && over===drag.over && over!==drag.id) arrangeWorkspace(drag.id,over);
+    if(over && over!==drag.id) arrangeWorkspace(drag.id,over);
     cx.notify();
   }
   return list.on_window_mouse_move((e,cx)=>{
@@ -121,9 +121,19 @@ function layoutCards(view,rows) {
 
 export function workspaceCards(view,rows,t,colors,cx) {
   const height=layoutCards(view,rows);
-  view.workspaceNaturalHeight=height+12;
+  const natural=height+12;
+  if(view.workspaceNaturalHeight!==natural) {
+    view.workspaceNaturalHeight=natural;
+    if(view.todoPanel && cx?.spawn) cx.spawn(async cx=>{
+      if(!view.closed && view.todoPanel) cx.notify(view.todoPanel);
+    });
+  }
   const drag=view.workspaceMoved && view.workspaceDrag;
-  const menu=view.workspaceMenuSource;
+  let menu=view.workspaceMenuSource;
+  if(menu && typeof menu==="object") {
+    if(Date.now()-menu.at>5000) {view.workspaceMenuSource=null;menu=null;}
+    else menu=menu.id;
+  }
   const ids=rows.map(r=>r.id);
   if(menu && view.workspaceIds && ids.indexOf(menu)!==view.workspaceIds.indexOf(menu)) {
     view.workspaceMenuSource=null;

@@ -16,11 +16,20 @@ def format_osc7577(pid, args, token, now=None):
 
 
 def emit(sequence):
-    try:
-        os.write(1, sequence.encode("ascii"))
-        return True
-    except OSError:
-        return False
+    view = memoryview(sequence.encode("ascii"))
+    written = 0
+    total = len(view)
+    while written < total:
+        try:
+            n = os.write(1, view[written:])
+        except InterruptedError:
+            continue
+        except OSError:
+            return False
+        if n <= 0:
+            return False
+        written += n
+    return True
 
 
 def codex_initial_session(args):
@@ -30,7 +39,7 @@ def codex_initial_session(args):
             try:
                 return store.session_uuid(tokens[i + 1])
             except store.StoreError:
-                return None
+                continue
     return None
 
 
@@ -43,6 +52,8 @@ def resume_command(agent, launcher_script, raw_args, sid, cwd, helper_options=No
         except store.StoreError:
             return None
         options = history.codex_safe_args(raw_args, cwd)
+        if options is None:
+            return None
         if helper_options and "effort" in helper_options:
             effort = helper_options["effort"]
             options.extend(["-c", f'model_reasoning_effort="{effort}"'])

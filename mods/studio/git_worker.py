@@ -31,19 +31,32 @@ def git(folder, *args, allow=(), timeout=8):
 def repository(folder):
     if not (folder/'.git').exists() or (folder/'.git').is_symlink():
         raise GitError('远端仓库位置已变化，请刷新')
-    top = git(folder, 'rev-parse', '--show-toplevel')
+    info = git(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir',
+               '--path-format=absolute', '--git-common-dir', 'HEAD^{commit}',
+               '--symbolic-full-name', 'HEAD', allow=(128,))
+    if info is not None:
+        lines = info.splitlines()
+        if len(lines) != 5:
+            raise GitError('无法确认远端仓库信息')
+        top, directory, common, commit, sym = lines
+        head = None if sym == 'HEAD' else sym
+    else:
+        lines = git(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir',
+                    '--path-format=absolute', '--git-common-dir').splitlines()
+        if len(lines) != 3:
+            raise GitError('无法确认远端仓库信息')
+        top, directory, common = lines
+        head = git(folder, 'symbolic-ref', '-q', 'HEAD', allow=(1,))
+        commit = None
     if Path(top).resolve() != folder:
         raise GitError('远端仓库与所选目录不符')
-    directory = git(folder, 'rev-parse', '--absolute-git-dir')
-    head = git(folder, 'symbolic-ref', '-q', 'HEAD', allow=(1,))
-    commit = git(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}', allow=(1,))
     if head and not head.startswith('refs/heads/'):
         raise GitError('远端 HEAD 未指向本地分支')
     if not head and not commit:
         raise GitError('无法确认远端 HEAD')
     branch = head[11:] if head else None
-    return dict(cwd=str(folder), gitDir=directory, head=head or commit, commit=commit,
-                branch=branch, label=branch or commit[:8])
+    return dict(cwd=str(folder), gitDir=directory, common=common, head=head or commit,
+                commit=commit, branch=branch, label=branch or commit[:8])
 
 
 def find(root, relative, choice):
@@ -73,8 +86,16 @@ def find(root, relative, choice):
 def menu(repo):
     folder = Path(repo['cwd'])
     fmt = '%(refname)%09%(objectname)%09%(symref)%09%(upstream:short)%09%(worktreepath)'
-    repo['refs'] = git(folder, 'for-each-ref', '--sort=-committerdate', '--count=2000',
-                       '--format='+fmt, 'refs/heads/', 'refs/remotes/')
+    refs = git(folder, 'for-each-ref', '--sort=-committerdate', '--count=2000',
+               '--format='+fmt, 'refs/heads/', 'refs/remotes/')
+    head_ref = repo.get('head')
+    if repo.get('branch') and repo.get('commit') and head_ref:
+        prefix = head_ref + '\t'
+        if not any(line.startswith(prefix) for line in refs.splitlines()):
+            extra = git(folder, 'for-each-ref', '--format='+fmt, head_ref)
+            if extra:
+                refs = (extra + '\n' + refs) if refs else extra
+    repo['refs'] = refs
     try:
         # Large data directories can take minutes to enumerate. A tracked
         # change already settles the question without walking untracked files.

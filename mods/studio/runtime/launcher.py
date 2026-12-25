@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import selectors
 import signal
 import socket
 import sqlite3
@@ -10,7 +11,7 @@ import subprocess
 import threading
 import time
 
-from . import history, osc_resume, store
+from . import history, launcher_ops as ops, osc_resume, store
 
 
 def _retry_delay(failures):
@@ -28,10 +29,13 @@ class ManagedLauncher:
         self.cwd = os.getcwd()
         self.address = os.getenv("HC_TERMINAL_ID") or os.getenv("HERDR_PANE_ID")
         self.guard = threading.Lock()
+        self._osc_lock = threading.Lock()
         self.closing = False
+        self._close_signal = None
         self.child = None
         self.paused = False
         self.sleep_row = None
+        self._stop_pending = None
         self.generation = 0
         self.args = []
         self.ctl = str(Path(__file__).resolve().with_name("ctl.py"))
@@ -43,6 +47,10 @@ class ManagedLauncher:
         self._resume_failures = 0
         self._resume_retry_at = 0.0
         self._next_resume_check = 0.0
+        self._agy_presence_mtime = None
+        self._agy_failures = 0
+        self._main_r = self._main_w = None
+        self._worker_r = self._worker_w = None
         self.home = store.codex_home_path().resolve() if agent == "codex" else None
         self.binary = (
             os.environ.get("STUDIO_CODEX_BIN") or os.environ.get("FERRET_CODEX_BIN") or "codex"
@@ -74,21 +82,34 @@ class ManagedLauncher:
             state=state, codex_home=self.home, helper_options=self.helper_options,
         )
 
-    def _record_other(self, args, cwd):
+    def _record_other(self, state, pid, args, cwd):
         session = self.sleep_row["sessionId"] if self.sleep_row else None
-        if self.agent == "mcode" and "--session" in args:
-            idx = args.index("--session") + 1
-            if idx < len(args):
-                session = args[idx]
-        store.update_instance(self.instance, dict(
+        if self.agent == "mcode":
+            session = ops.mcode_session_arg(args) or session
+        base = dict(
             agent=self.agent, instanceId=self.instance, generation=self.generation,
             helperOptions=self.helper_options, launcherPid=os.getpid(),
-            childPid=self.child.pid, state="running", cwd=cwd,
+            childPid=pid, state=state, cwd=cwd,
             herdrAddress=self.address, controllable=True, sessionId=session,
             runtime=history.mcode_runtime(self.env) if self.agent == "mcode" else None,
-        ))
+        )
+        if state == "starting":
+            store.update_instance(self.instance, base)
+            return
+
+        def apply(entries, key):
+            existing = entries.get(key)
+            row = dict(base)
+            if (not row["sessionId"] and isinstance(existing, dict)
+                    and existing.get("generation") == self.generation and existing.get("sessionId")):
+                row["sessionId"] = existing["sessionId"]
+            entries[key] = row
+
+        store.mutate_instance(self.instance, apply)
 
     def spawn(self, args, cwd):
+        if self.closing:
+            raise store.StoreError("closing")
         self.generation += 1
         if self.agent == "codex":
             gen = str(self.generation)
@@ -99,7 +120,11 @@ class ManagedLauncher:
             flags = args[:args.index("--")] if "--" in args else args
             if not any(a == "--remote" or a.startswith("--remote=") or a == "--no-daemon" for a in flags):
                 args = ["--no-daemon", *args]
+            if self.closing:
+                raise store.StoreError("closing")
             self.child = subprocess.Popen([self.binary, *args], cwd=cwd, env=self.env)
+            if self.closing:
+                raise store.StoreError("closing")
             self._record_codex("running", self.child.pid)
             if self.generation == 1:
                 initial_sid = osc_resume.codex_initial_session(args)
@@ -112,36 +137,45 @@ class ManagedLauncher:
                         generation=self.generation, codex_home=self.home,
                     )
         else:
+            # Publish starting entry before Popen so immediate mcode hooks can match.
+            self._record_other("starting", None, args, cwd)
+            if self.closing:
+                raise store.StoreError("closing")
             self.child = subprocess.Popen([self.binary, *args], cwd=cwd, env=self.env)
-            self._record_other(args, cwd)
+            if self.closing:
+                raise store.StoreError("closing")
+            self._record_other("running", self.child.pid, args, cwd)
 
     def signal(self, signum, frame):
+        if signum == signal.SIGCHLD:
+            ops.notify(self._main_w)
+            return
         if signum in (signal.SIGTERM, signal.SIGHUP):
             self.closing = True
+            if self._close_signal is None:
+                self._close_signal = signum
+            ops.notify(self._main_w)
+            ops.notify(self._worker_w)
         child = self.child
         if child is not None:
             try:
-                if signum == signal.SIGINT:
+                if signum in (signal.SIGINT, signal.SIGWINCH):
                     try:
                         if os.tcgetpgrp(0) == os.getpgrp() == os.getpgid(child.pid):
                             return
                     except OSError:
                         pass
                 child.send_signal(signum)
-            except ProcessLookupError:
+            except OSError:
                 pass
 
     def _stop_child(self, budget):
-        if self.child.poll() is None:
-            self.child.terminate()
-        try:
-            self.child.wait(timeout=budget)
-            return True
-        except subprocess.TimeoutExpired:
-            return False
+        return ops.stop_child(self.child, budget)
 
     def _codex_resume_args(self, cwd, sid):
         options = history.codex_safe_args(self.args, cwd if sid else None)
+        if options is None:
+            return None
         if self.helper_options and "effort" in self.helper_options:
             effort = self.helper_options["effort"]
             options.extend(["-c", f'model_reasoning_effort="{effort}"'])
@@ -150,106 +184,21 @@ class ManagedLauncher:
         return options
 
     def _hibernate(self, row, request):
-        if self.agent == "agy":
-            row = dict(row, sessionId=history.agy_id(self.child.pid))
-        sid = row.get("sessionId")
-        if (self.paused or row.get("state") != "running" or not sid or not request.get("created")
-                or row.get("childPid") != self.child.pid
-                or request.get("expectedChildPid") != self.child.pid
-                or request.get("expectedSessionId") != sid
-                or self.child.poll() is not None or not history.saved(row)):
-            return "expectation_mismatch"
-        if self.agent != "codex" and not history.resume_args(self.agent, self.args, sid):
-            return "expectation_mismatch"
-        if self.agent == "mcode" and store.lookup_instance(self.instance) != row:
-            return "conversation_changed"
-        if self.osc_token:
-            self._emit_resume_for(row, sid)
-        if not self._stop_child(4.0):
-            return "stop_timeout"
-        self.paused = True
-        self.sleep_row = dict(
-            row, childPid=0, state="paused",
-            studioSleep=dict(created=request["created"], session=sid,
-                             address=self.address, launcher=os.getpid()),
-        )
-        store.update_instance(self.instance, self.sleep_row)
-        return None
+        return ops.hibernate(self, row, request)
 
     def _wake(self, row, request):
-        if (not self.paused or self.sleep_row != row or not store.sleeping(row)
-                or row.get("sessionId") != request.get("expectedSessionId")
-                or not history.saved(row)):
-            return "not_stopped"
-        sid = row["sessionId"]
-        cwd = row.get("cwd") or self.cwd
-        if self.agent == "codex":
-            args = self._codex_resume_args(cwd, sid)
-            wait_s = 0.5
-        else:
-            args = history.resume_args(self.agent, self.args, sid)
-            if not args:
-                return "unsupported_args"
-            wait_s = 1.0
-        try:
-            self.spawn(args, cwd)
-            try:
-                self.child.wait(timeout=wait_s)
-            except subprocess.TimeoutExpired:
-                self.paused = False
-                self.sleep_row = None
-                return None
-        except OSError:
-            pass
-        store.update_instance(self.instance, self.sleep_row)
-        return "resume_failed"
+        return ops.wake(self, row, request)
 
     def _stop_for_switch(self, row, request):
-        if self.agent != "codex":
-            return "invalid_action"
-        if store.sleeping(row):
-            return "studio_sleeping"
-        sid = row.get("sessionId")
-        expected_sid = request.get("expectedSessionId", request.get("sessionId", sid))
-        expected_pid = request.get("expectedChildPid", request.get("childPid", row.get("childPid")))
-        if expected_sid != sid or expected_pid != row.get("childPid"):
-            return "expectation_mismatch"
-        if not self.paused and self.child.poll() is not None:
-            return "already_exited"
-        budget = max(0.05, min(5.0, float(request.get("timeout", 8)) - 0.1))
-        if not self._stop_child(budget):
-            return "stop_timeout"
-        self.paused = True
-        self._record_codex("paused", 0)
-        if store.lookup_instance(self.instance).get("sessionId") != expected_sid:
-            return "session_changed"
-        return None
+        return ops.stop_for_switch(self, row, request)
 
     def _resume_for_switch(self, row):
-        if self.agent != "codex":
-            return "invalid_action"
-        if store.sleeping(row):
-            return "studio_sleeping"
-        if not self.paused or self.child.poll() is None:
-            return "not_stopped"
-        sid = row.get("sessionId")
-        cwd = row.get("cwd") or self.cwd
-        try:
-            self.spawn(self._codex_resume_args(cwd, sid), cwd)
-            time.sleep(0.25)
-            if self.child.poll() is None:
-                self.paused = False
-                return None
-            self._record_codex("paused", 0)
-            return "resume_exited"
-        except OSError:
-            if self.child.poll() is not None:
-                self._record_codex("paused", 0)
-            return "resume_failed"
+        return ops.resume_for_switch(self, row)
 
     def handle(self, action, request=None):
         request = request or {}
         with self.guard:
+            ops.settle_pending_stop(self)
             row = store.lookup_instance(self.instance)
             error = None
             try:
@@ -278,45 +227,63 @@ class ManagedLauncher:
             )
 
     def listen(self, server):
-        while not self.closing:
-            try:
-                conn, _ = server.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            with conn:
+        server.setblocking(False)
+        with selectors.DefaultSelector() as sel:
+            sel.register(server, selectors.EVENT_READ, "accept")
+            if self._worker_r is not None:
+                sel.register(self._worker_r, selectors.EVENT_READ, "stop")
+            while not self.closing:
                 try:
-                    conn.settimeout(2)
-                    if store.peer_uid(conn) != os.getuid():
-                        continue
-                    request = store.receive(conn)
-                    if not isinstance(request, dict):
-                        continue
-                    result = self.handle(request.get("action"), request)
-                    conn.sendall((json.dumps(result) + "\n").encode("utf-8"))
-                except (OSError, TypeError, ValueError, store.StoreError):
+                    events = sel.select()
+                except InterruptedError:
                     continue
+                except OSError:
+                    return
+                for key, _ in events:
+                    if key.data == "stop":
+                        ops.drain(self._worker_r)
+                        if self.closing:
+                            return
+                        continue
+                    try:
+                        conn, _ = server.accept()
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        return
+                    with conn:
+                        try:
+                            conn.settimeout(2)
+                            if store.peer_uid(conn) != os.getuid():
+                                continue
+                            request = store.receive(conn)
+                            if not isinstance(request, dict):
+                                continue
+                            result = self.handle(request.get("action"), request)
+                            conn.sendall((json.dumps(result) + "\n").encode("utf-8"))
+                        except (OSError, TypeError, ValueError, store.StoreError):
+                            continue
 
     def _emit_resume_for(self, row, sid):
-        try:
-            cmd = osc_resume.resume_command(
-                self.agent, self.entry, self.args, sid,
-                row.get("cwd") or self.cwd, self.helper_options,
-            )
-            if not cmd:
-                return True
-            marker = (sid, tuple(cmd))
-            if marker == self.reported_resume:
-                return True
-            if not history.saved(dict(row, sessionId=sid)):
+        with self._osc_lock:
+            try:
+                cmd = osc_resume.resume_command(
+                    self.agent, self.entry, self.args, sid,
+                    row.get("cwd") or self.cwd, self.helper_options,
+                )
+                if not cmd:
+                    return True
+                marker = (sid, tuple(cmd))
+                if marker == self.reported_resume:
+                    return True
+                if not history.saved(dict(row, sessionId=sid)):
+                    return False
+                if osc_resume.emit(osc_resume.format_osc7577(os.getpid(), cmd, self.osc_token)):
+                    self.reported_resume = marker
+                    return True
                 return False
-            if osc_resume.emit(osc_resume.format_osc7577(os.getpid(), cmd, self.osc_token)):
-                self.reported_resume = marker
-                return True
-            return False
-        except (OSError, ValueError, TypeError, sqlite3.Error, store.StoreError):
-            return False
+            except (OSError, ValueError, TypeError, sqlite3.Error, store.StoreError):
+                return False
 
     def _sync_registered_resume(self, now):
         # Watch for a new session even while the previous one is backing off.
@@ -356,32 +323,47 @@ class ManagedLauncher:
         try:
             if self.agent == "agy":
                 self._next_resume_check = now + (10.0 if self.reported_resume else 1.0)
+                presence = Path.home() / ".gemini/antigravity-cli/presence"
+                try:
+                    mtime = presence.stat().st_mtime_ns
+                except FileNotFoundError:
+                    self._agy_failures = 0
+                    return
+                if self.reported_resume and mtime == self._agy_presence_mtime:
+                    self._agy_failures = 0
+                    return
                 sid = history.agy_id(child_pid)
-                if sid:
-                    self._emit_resume_for({"agent": "agy", "cwd": self.cwd}, sid)
+                if sid and self._emit_resume_for({"agent": "agy", "cwd": self.cwd}, sid):
+                    self._agy_presence_mtime = mtime
+                self._agy_failures = 0
             else:
                 self._next_resume_check = now + 1.0
                 self._sync_registered_resume(now)
                 self._registry_failures = 0
         except (OSError, ValueError, TypeError, sqlite3.Error,
                 subprocess.SubprocessError, store.StoreError):
-            if self.agent != "agy":
+            if self.agent == "agy":
+                self._agy_failures += 1
+                self._next_resume_check = now + _retry_delay(self._agy_failures)
+            else:
                 self._registry_failures += 1
                 self._next_resume_check = now + _retry_delay(self._registry_failures)
 
     def run(self, args):
-        for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        self._main_r, self._main_w = ops.make_pipe()
+        self._worker_r, self._worker_w = ops.make_pipe()
+        for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD):
             signal.signal(sig, self.signal)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-            mask = os.umask(0o177)
-            try:
-                server.bind(str(self.path))
-            finally:
-                os.umask(mask)
-            try:
+        worker = None
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                mask = os.umask(0o177)
+                try:
+                    server.bind(str(self.path))
+                finally:
+                    os.umask(mask)
                 self.path.chmod(0o600)
                 server.listen(8)
-                server.settimeout(0.2)
                 self.args = args
                 self.spawn(args, self.cwd)
                 if self.osc_token and self.address:
@@ -393,23 +375,61 @@ class ManagedLauncher:
                     ).start()
                 worker = threading.Thread(target=self.listen, args=(server,), daemon=True)
                 worker.start()
-                while not self.closing:
+                try:
+                    with selectors.DefaultSelector() as sel:
+                        sel.register(self._main_r, selectors.EVENT_READ)
+                        while not self.closing:
+                            with self.guard:
+                                ops.settle_pending_stop(self)
+                                paused = self.paused
+                                pending = self._stop_pending
+                                retry_at = pending.get("retry_at") if pending is not None else None
+                                if (not paused and pending is None
+                                        and self.child is not None and self.child.poll() is not None):
+                                    self.closing = True
+                                    ops.notify(self._worker_w)
+                                    break
+                            if not paused and pending is None:
+                                self._sync_osc_resume()
+                            if self.closing:
+                                break
+                            timeout = ops.main_loop_timeout(
+                                paused, pending is not None, retry_at,
+                                self.osc_token, self._next_resume_check,
+                            )
+                            try:
+                                if sel.select(timeout):
+                                    ops.drain(self._main_r)
+                            except InterruptedError:
+                                continue
+                finally:
                     with self.guard:
-                        if not self.paused and self.child.poll() is not None:
-                            self.closing = True
-                            break
-                    self._sync_osc_resume()
-                    time.sleep(0.05)
-                worker.join(timeout=6)
-                return self.child.poll() or 0
-            finally:
+                        self.closing = True
+                    ops.notify(self._worker_w)
+                    worker.join(timeout=6)
+            ops.shutdown_child(self.child)
+            if self.paused and self._close_signal:
+                return -self._close_signal
+            code = self.child.poll() if self.child is not None else None
+            if code is not None:
+                return code
+            return -self._close_signal if self._close_signal else 0
+        finally:
+            with self.guard:
                 self.closing = True
-                if self.child is not None and self.child.poll() is None:
-                    if not self._stop_child(3.0):
-                        self.child.kill()
-                        try:
-                            self.child.wait(timeout=1)
-                        except subprocess.TimeoutExpired:
-                            pass
-                self.path.unlink(missing_ok=True)
-                store.update_instance(self.instance, None)
+            ops.notify(self._worker_w)
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=6)
+            ops.shutdown_child(self.child)
+            self.path.unlink(missing_ok=True)
+            try:
+                ops.remove_owned_instance(self.instance)
+            except (OSError, store.StoreError):
+                pass
+            for fd in (self._main_r, self._main_w, self._worker_r, self._worker_w):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            self._main_r = self._main_w = self._worker_r = self._worker_w = None

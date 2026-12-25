@@ -1,4 +1,5 @@
 """Run on the repository host. Only Studio-owned checkouts can be reclaimed."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import uuid
 
 
@@ -78,6 +80,164 @@ def metadata(common, folder):
     return admin/'herdr-studio.json'
 
 
+@contextmanager
+def marker_lock(marker, wait=0.0):
+    lock_path = marker.parent / 'herdr-studio.lock'
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if wait <= 0 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def write_json_atomic(path, payload):
+    data = json.dumps(payload).encode('utf-8')
+    tmp = path.parent / ('.herdr-studio-' + uuid.uuid4().hex + '.tmp')
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _folder_empty(folder):
+    if not os.path.lexists(folder) or os.path.islink(folder) or not os.path.isdir(folder):
+        return False
+    try:
+        with os.scandir(folder) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return False
+
+
+def _safe_to_remove_new_worktree(common, folder):
+    if not os.path.lexists(folder) or os.path.islink(folder) or not os.path.isdir(folder):
+        return False
+    try:
+        marker = metadata(common, folder)
+        return not (marker.parent/'locked').exists() and is_clean_worktree(marker, folder)
+    except BaseException:
+        return False
+
+
+def _branch_checked_out(root, ref):
+    rows = git(root, 'worktree', 'list', '--porcelain', '-z').split('\0\0')
+    return any(f'branch {ref}' in row.split('\0') for row in rows if row)
+
+
+def _cleanup_new_branch(root, branch_name, target_oid):
+    """Verify ownership/target OID before deleting a newly created branch.
+    Returns True if the branch still exists and was retained.
+    """
+    ref = 'refs/heads/' + branch_name
+    try:
+        current_oid = oid(root, ref)
+    except BaseException:
+        return True
+    if not current_oid:
+        return False
+    if not target_oid or current_oid != target_oid:
+        return True
+    try:
+        if _branch_checked_out(root, ref):
+            return True
+        git(root, 'branch', '-d', '--', branch_name)
+    except BaseException:
+        return True
+    try:
+        return bool(oid(root, ref))
+    except BaseException:
+        return True
+
+
+def cleanup_new_worktree(root, common, folder, *, added=False, branch_name=None, target_oid=None):
+    """Safely clean up a freshly created worktree and/or branch on setup failure.
+    Returns a dict of retained resources ({'folder': ..., 'branch': ...}); empty dict is falsy.
+    """
+    retained = {}
+    if os.path.lexists(folder):
+        if not added:
+            if _folder_empty(folder):
+                try:
+                    folder.rmdir()
+                except OSError:
+                    retained['folder'] = str(folder)
+            else:
+                retained['folder'] = str(folder)
+        elif not _safe_to_remove_new_worktree(common, folder):
+            retained['folder'] = str(folder)
+        else:
+            try:
+                git(root, 'worktree', 'remove', '--', str(folder))
+            except BaseException:
+                retained['folder'] = str(folder)
+            else:
+                if os.path.lexists(folder):
+                    retained['folder'] = str(folder)
+    if branch_name and _cleanup_new_branch(root, branch_name, target_oid):
+        retained['branch'] = branch_name
+    return retained
+
+
+def valid_marker(saved, root, folder, branch_name):
+    if not isinstance(saved, dict):
+        return False
+    token = saved.get('id')
+    if not isinstance(token, str) or not re.fullmatch('[0-9a-f]{32}', token):
+        return False
+    if directory(root, token) != folder:
+        return False
+    if saved.get('root') != str(root) or saved.get('folder') != str(folder):
+        return False
+    if saved.get('branch') != branch_name:
+        return False
+    lease = saved.get('lease')
+    if not isinstance(lease, str) or not lease:
+        return False
+    base, before = saved.get('base'), saved.get('before')
+    if base is not None and not isinstance(base, str):
+        return False
+    if before is not None and not isinstance(before, str):
+        return False
+    return True
+
+
+def is_clean_worktree(marker, folder):
+    if any((marker.parent/name).exists() for name in (
+            'index.lock', 'rebase-apply', 'rebase-merge', 'MERGE_HEAD', 'CHERRY_PICK_HEAD',
+            'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'config.worktree')):
+        return False
+    # Git status can hide local changes to assume-unchanged or sparse files.
+    flags = git(folder, 'ls-files', '-v', '-z')
+    if any(item and not item.startswith('H ') for item in flags.split('\0')):
+        return False
+    if in_use(folder) or git(folder, 'status', '--porcelain=v1', '-z', '--ignored=matching',
+                             '--untracked-files=normal', '--ignore-submodules=none'):
+        return False
+    return True
+
+
 def prepare(cwd, common, request):
     current = branch(cwd)
     start = oid(cwd, 'HEAD')
@@ -109,15 +269,24 @@ def prepare(cwd, common, request):
             job = request['job']
             require(job['folder'] == str(folder) and job['branch'] == name)
             return existing(root, common, dict(op='resume', job=job, oid=target))
-        # Validate the live Git registration without taking ownership of it.
+        # Validate the live Git registration; re-adopt if a valid Studio marker exists.
         if folder != root:
             marker = metadata(common, folder)
-            require(not marker.exists() and not (marker.parent/'locked').exists())
+            require(not (marker.parent/'locked').exists())
+            if os.path.lexists(marker):
+                require(not marker.is_symlink())
+                return existing(root, common, dict(
+                    op='resume', adopt=dict(folder=str(folder), branch=name), oid=target))
         return {'folder': str(folder)}
     require(current != ref and not request.get('job'))
     # Track the integration branch, even when launching from a feature branch.
+    # Allow starting main/master when another branch is checked out in root.
     base = next((r for r in ('refs/heads/main', 'refs/heads/master') if oid(root, r)), branch(root))
-    require(base and base != ref, '请选择一个开发分支')
+    if not base or base == ref:
+        base = None
+    before = oid(root, base) if base else None
+    if base and not before:
+        base = None
     token = uuid.uuid4().hex
     folder = directory(root, token)
     args = ['--', str(folder), name]
@@ -125,22 +294,35 @@ def prepare(cwd, common, request):
         args = ['--track' if remote else '--no-track', '-b', name, '--', str(folder),
                 source if remote else start]
     record = dict(id=token, root=str(root), folder=str(folder), branch=name, base=base,
-                  before=oid(root, base), lease=uuid.uuid4().hex)
-    require(record['before'])
+                  before=before, lease=uuid.uuid4().hex)
+    created_branch = bool(row.get('create') or remote)
     # Reserve the directory. Never use an existing empty folder or a symlink.
     folder.mkdir(mode=0o700)
+    added = False
     try:
         git(root, 'worktree', 'add', *args)
-    except BaseException:
-        try:
-            folder.rmdir()  # empty only
-        except OSError:
-            pass
+        added = True
+        marker = metadata(common, folder)
+        require(branch(folder) == ref and oid(folder, 'HEAD') == target)
+        write_json_atomic(marker, record)
+    except BaseException as exc:
+        retained = cleanup_new_worktree(
+            root, common, folder,
+            added=added,
+            branch_name=name if created_branch else None,
+            target_oid=target if created_branch else None,
+        )
+        if retained and isinstance(exc, Exception):
+            notes = []
+            if 'folder' in retained:
+                notes.append(f"已保留目录：{retained['folder']}")
+            if 'branch' in retained:
+                notes.append(f"已保留分支：{retained['branch']}")
+            detail = '，'.join(notes)
+            if isinstance(exc, BranchError):
+                raise BranchError(f'{exc}（{detail}）') from exc
+            raise BranchError(f'初始化分支目录失败，{detail}') from exc
         raise
-    marker = metadata(common, folder)
-    require(branch(folder) == ref and oid(folder, 'HEAD') == target)
-    with marker.open('x') as f:
-        json.dump(record, f)
     return {'job': record}
 
 
@@ -165,45 +347,54 @@ def in_use(folder):
 
 
 def existing(root, common, request):
-    job = request['job']
-    folder = directory(root, job['id'])
-    require(str(folder) == job['folder'] and str(root) == job['root'] and primary(root) == root)
-    if request['op'] == 'collect' and not os.path.lexists(folder):
+    op = request['op']
+    adopt = request.get('adopt')
+    if adopt:
+        require(op == 'resume' and primary(root) == root)
+        folder = Path(adopt['folder'])
+    else:
+        job = request['job']
+        folder = directory(root, job['id'])
+        require(str(folder) == job['folder'] and str(root) == job['root'] and primary(root) == root)
+    if op in ('collect', 'abandon') and not os.path.lexists(folder):
         return {'gone': True}
     marker = metadata(common, folder)
     require(not marker.is_symlink())
-    with marker.open('r+') as f:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(json.load(f) == job)
+    wait = 2.0 if op in ('resume', 'abandon') else 0.0
+    with marker_lock(marker, wait=wait):
+        require(marker.is_file() and not marker.is_symlink())
+        saved = json.loads(marker.read_text(encoding='utf-8'))
+        if adopt:
+            require(valid_marker(saved, root, folder, adopt['branch']))
+            job = saved
+        else:
+            require(saved == job)
         ref = 'refs/heads/'+job['branch']
         require(branch(folder) == ref and not (marker.parent/'locked').exists())
         head = oid(folder, 'HEAD')
-        if request['op'] == 'resume':
+        if op == 'resume':
             require(head and head == request['oid'])
             # Invalidate queued cleanup while allowing other conversations to stay open.
-            job['lease'] = uuid.uuid4().hex
-            f.seek(0)
-            json.dump(job, f)
-            f.truncate()
-            return {'job': job}
-        require(request['op'] == 'collect')
+            updated = dict(job, lease=uuid.uuid4().hex)
+            write_json_atomic(marker, updated)
+            return {'job': updated}
+        if op == 'abandon':
+            if not is_clean_worktree(marker, folder):
+                return {}
+            require(branch(folder) == ref and oid(folder, 'HEAD') == head)
+            git(root, 'worktree', 'remove', '--', str(folder))
+            return {'gone': True}
+        require(op == 'collect')
+        if not job.get('base') or not job.get('before'):
+            return {'head': head, 'base': None}
         base = oid(root, job['base'])
         before = job['before']
         if not head or not base or base == before or head == before:
-            return {}
+            return {'head': head, 'base': base}
         if not ancestor(root, before, base) or not ancestor(root, head, base) or ancestor(root, head, before):
-            return {}
-        if any((marker.parent/name).exists() for name in (
-                'index.lock', 'rebase-apply', 'rebase-merge', 'MERGE_HEAD', 'CHERRY_PICK_HEAD',
-                'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'config.worktree')):
-            return {}
-        # Git status can hide local changes to assume-unchanged or sparse files.
-        flags = git(folder, 'ls-files', '-v', '-z')
-        if any(item and not item.startswith('H ') for item in flags.split('\0')):
-            return {}
-        if in_use(folder) or git(folder, 'status', '--porcelain=v1', '-z', '--ignored',
-                                 '--untracked-files=all', '--ignore-submodules=none'):
-            return {}
+            return {'head': head, 'base': base}
+        if not is_clean_worktree(marker, folder):
+            return {'head': head, 'base': base}
         require(branch(folder) == ref and oid(folder, 'HEAD') == head and oid(root, job['base']) == base)
         # No --force and no branch deletion. Git rechecks locks and dirtiness.
         git(root, 'worktree', 'remove', '--', str(folder))

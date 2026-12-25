@@ -1,15 +1,55 @@
-import { appHome, exec } from "herdr";
+import { appHome, exec, readTextFile } from "herdr";
 
 const readFlags=["--no-pager","--no-optional-locks","-c","core.fsmonitor=false"];
+const writeFlags=["--no-pager","-c","core.fsmonitor=false"];
+const gitEnv=["LC_ALL=C","GIT_TERMINAL_PROMPT=0"];
 const stripLine=text=>text.replace(/\r?\n$/,"");
+const mirrorProbe=new Map();
+const probeTtl=15000;
 
 async function git(at,args,write=false) {
   const options={cwd:at.cwd,on:at.on,timeout:write?120000:12000};
+  const flags=write?writeFlags:readFlags;
   try {
-    return await exec("git",write?args:[...readFlags,...args],options);
+    return await exec("env",[...gitEnv,"git",...flags,...args],options);
   } catch {
     throw Error(write?"无法确认切换结果，请刷新查看当前分支":"无法运行 Git，请检查目录、Git 安装和连接");
   }
+}
+
+async function hasFerretMarker(cwd,force=false) {
+  if(typeof readTextFile!=="function" || !cwd || !cwd.startsWith("/")) return true;
+  const now=Date.now(), cached=mirrorProbe.get(cwd);
+  if(!force && cached && now-cached.at<probeTtl) return cached.marked;
+  const dirs=[];
+  let dir=cwd.replace(/\/+$/,"")||"/";
+  while(true) {
+    dirs.push(dir);
+    if(dir==="/") break;
+    const slash=dir.lastIndexOf("/");
+    dir=slash<=0?"/":dir.slice(0,slash);
+  }
+  const paths=dirs.flatMap(d=>{
+    const prefix=d==="/"?"/.ferret/":d+"/.ferret/";
+    return [prefix+"binding.json",prefix+"meta.json"];
+  });
+  let uncertain=false;
+  const checks=await Promise.all(paths.map(async file=>{
+    try {
+      return await readTextFile(file);
+    } catch {
+      uncertain=true;
+      return null;
+    }
+  }));
+  if(uncertain) {
+    mirrorProbe.delete(cwd);
+    return true;
+  }
+  const marked=checks.some(v=>v!=null);
+  if(mirrorProbe.size>256) mirrorProbe.clear();
+  mirrorProbe.set(cwd,{at:now,marked});
+  return marked;
 }
 
 function output(result) {
@@ -64,12 +104,19 @@ async function mirrorGit(cwd,data) {
 // A folder such as DSH can contain several independent repositories.
 // Only inspect direct children, without following links or searching recursively.
 export async function locate(scope,choice,details=false,binding,query) {
-  if(!scope.on) {
-    const info=await mirrorGit(scope.cwd,{op:query?"review":details?"menu":"summary",choice,binding,query});
+  const mirrorReq={op:query?"review":details?"menu":"summary",choice,binding,query};
+  if(!scope.on && (binding || await hasFerretMarker(scope.cwd))) {
+    const info=await mirrorGit(scope.cwd,mirrorReq);
     if(info) return info;
   }
   const repo=await repository(scope);
-  if(repo) return {repo};
+  if(repo) {
+    if(!scope.on && !binding && repo.cwd!==scope.cwd && await hasFerretMarker(repo.cwd)) {
+      const info=await mirrorGit(repo.cwd,mirrorReq);
+      if(info) return info;
+    }
+    return {repo};
+  }
   const script='for d in */; do [ ! -L "${d%/}" ] && [ -e "$d.git" ] && printf "%s\\0" "${d%/}"; done; exit 0';
   let result;
   try {
@@ -100,7 +147,9 @@ export async function branches(repo) {
     rows.push({name,ref,oid,remote,current,upstream,checkout,occupied:!current && !!checkout});
   }
   if(repo.branch && !rows.some(b=>b.current))
-    rows.unshift({name:repo.branch,ref:repo.head,remote:false,current:true,unborn:true});
+    rows.unshift(repo.commit
+      ? {name:repo.branch,ref:repo.head,oid:repo.commit,remote:false,current:true,unborn:false}
+      : {name:repo.branch,ref:repo.head,remote:false,current:true,unborn:true});
   return rows.sort((a,b)=>Number(b.current)-Number(a.current) || Number(a.remote)-Number(b.remote));
 }
 
@@ -111,7 +160,9 @@ export async function dirty(repo) {
 }
 
 export function localName(row) {
-  return row.remote?row.name.slice(row.name.indexOf("/")+1):row.name;
+  if(!row.remote) return row.name;
+  const slash=row.name.indexOf("/");
+  return slash<0?"":row.name.slice(slash+1);
 }
 
 function switchError(error) {
@@ -154,6 +205,10 @@ export async function switchBranch(repo,row,stillHere) {
     const result=await mirrorGit(local,{op:"switch",binding,choice,row,expected:{cwd,gitDir,head,commit}});
     if(result.switched!==target) throw Error("无法确认远端切换结果，请刷新核对");
     return target;
+  }
+  if(!repo.on && await hasFerretMarker(repo.cwd,true)) {
+    const probe=await mirrorGit(repo.cwd,{op:"summary"});
+    if(probe) throw Error("镜像绑定已变化，请重新打开分支菜单");
   }
   const latest=await repository(repo);
   if(!latest || latest.cwd!==repo.cwd || latest.gitDir!==repo.gitDir || latest.head!==repo.head)

@@ -54,9 +54,16 @@ def configure_herdr(home=None, *, launcher=None, hooks=False):
         changed[path] = raw
     for path, raw in changed.items():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            tmp.write(raw)
-        os.replace(tmp.name, path)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".stage-")
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(fd)
+            os.replace(tmp, path)
+            store.sync_dir(path.parent)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
 
     result = {"updated": len(changed), "backup": str(backup_dir) if backup_dir.is_dir() else None}
     if hooks:
@@ -68,7 +75,11 @@ def configure_herdr(home=None, *, launcher=None, hooks=False):
             else root / ".minimax"
         )
         result["codexHook"] = session_hook.install_codex(codex_dir, hook_script)
-        result["mcodeHook"] = session_hook.install_mcode(mcode_dir, hook_script)
+        try:
+            result["mcodeHook"] = session_hook.install_mcode(mcode_dir, hook_script)
+        except ValueError as exc:
+            result["mcodeHook"] = False
+            result["mcodeHookSkipped"] = str(exc)
     return result
 
 

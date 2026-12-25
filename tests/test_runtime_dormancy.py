@@ -239,6 +239,106 @@ class RuntimeDormancyTests(unittest.TestCase):
         self.assertTrue(any("session_hook.py --codex" in c for c in c_cmds))
         self.assertFalse(session_hook.install_codex(croot, script))
 
+    def test_history_and_guard_regressions(self):
+        # codex_safe_args skips non-whitelisted value options without losing later flags
+        args = [
+            "-c", 'model_reasoning_effort="low"', "--add-dir", "/tmp/x",
+            "-i", "shot.png", "--output-schema", "s.json", "--local-provider", "ollama",
+            "--model", "gpt-5", "--profile", "dev", "--sandbox", "read-only",
+            "--ask-for-approval", "on-request", "initial prompt",
+        ]
+        self.assertEqual(
+            history.codex_safe_args(args, "/work"),
+            ["--model", "gpt-5", "--profile", "dev",
+             "--sandbox", "read-only", "--ask-for-approval", "on-request"],
+        )
+        # Unknown options fail closed instead of silently dropping later safety flags
+        self.assertIsNone(history.codex_safe_args(["--unknown", "value", "--sandbox", "read-only"], "/cwd"))
+        self.assertIsNone(history.codex_safe_args(["--unknown=value", "--sandbox", "read-only"], "/cwd"))
+        self.assertEqual(
+            history.codex_safe_args(["--no-alt-screen", "--sandbox", "read-only"], "/cwd"),
+            ["--sandbox", "read-only"],
+        )
+        # Codex empty_prompt accepts non-gpt model status lines but rejects prose
+        self.assertTrue(history.empty_prompt(
+            "codex", "› Ask Codex to do anything\nclaude-sonnet-4-5 high · 92% left",
+        ))
+        self.assertTrue(history.empty_prompt(
+            "codex", "› Ask Codex to do anything\ndeepseek/deepseek-r1 · 100% left",
+        ))
+        self.assertFalse(history.empty_prompt(
+            "codex", "› Ask Codex to do anything\nPlease review the diff above.",
+        ))
+        # manifest.json non-dict must return None instead of crashing
+        self._mini()
+        manifest = self.home / ".minimax/v2/sessions/one/manifest.json"
+        manifest.write_text("[]")
+        self.assertIsNone(history.mcode_title(dict(
+            sessionId=self.sid, runtime=str(self.home / ".minimax"), cwd=str(self.home),
+        )))
+        # verify_foreground tolerates labels=None
+        row = dict(agent="codex", herdrAddress="t42", sessionId=self.sid,
+                   launcherPid=23, childPid=24, state="running",
+                   codexHome=str(self.home / ".codex"))
+        term_none_labels = dict(self.term, labels=None)
+        with patch.object(d, "listing", return_value=[term_none_labels]):
+            self.assertEqual(d.verify_foreground("t42", 42, row, False)["address"], "t42")
+        # tools_only rejects whitelisted paths hidden inside shell arguments or inline flags
+        for bad in (
+            '24 23 codex\n25 24 /bin/bash -c "cat /x/manage_mcp/server.py"',
+            '24 23 codex\n25 24 /usr/bin/python3 -c "open(\'/x/typesafe-mcp/launch.py\')"',
+            "24 23 codex\n25 24 /usr/bin/python3 -c'import os' /x/manage_mcp/server.py",
+            "24 23 codex\n25 24 /usr/bin/python3 -mhttp.server /x/manage_mcp/server.py",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node -e'process.exit(1)' /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node --eval=1 /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node --print=1 /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node -r /tmp/evil.js /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /usr/bin/env NODE_OPTIONS=--require=/tmp/e.js node /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /usr/bin/python3 evil.py /x/manage_mcp/server.py",
+            "24 23 codex\n25 24 /usr/bin/python3 /x/../manage_mcp/server.py",
+            "24 23 codex\n25 24 codex-code-mode-host --port 9",
+            "24 23 codex\n25 24 /usr/local/bin/../codex-code-mode-host",
+        ):
+            with patch.object(subprocess, "check_output", return_value=bad):
+                with self.assertRaises(d.Refused):
+                    d.tools_only(24)
+        for good in (
+            "24 23 codex\n25 24 /usr/bin/python3 -I -B /x/manage_mcp/server.py",
+            "24 23 codex\n25 24 /usr/bin/python3 -u /x/typesafe-mcp/launch.py",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node --no-warnings /x/mcp/zotero-server.mjs",
+            "24 23 codex\n25 24 /opt/homebrew/bin/node --experimental-strip-types /x/Chumi/server/mcp/main.ts",
+            "24 23 codex\n25 24 /usr/bin/env node /x/obsidian-cli-mcp/dist/index.js",
+            "24 23 codex\n25 24 /usr/local/bin/codex-code-mode-host --port 9",
+        ):
+            with patch.object(subprocess, "check_output", return_value=good):
+                d.tools_only(24)
+        # session_hook rejects malformed non-dict JSON and deduplicates same-script entries
+        bad_root = self.home / ".bad-hooks"
+        bad_root.mkdir()
+        (bad_root / "hooks.json").write_text("[]")
+        script = ROOT / "mods/studio/runtime/session_hook.py"
+        with self.assertRaises(ValueError):
+            session_hook.install_mcode(bad_root, script)
+        (bad_root / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [
+            {"hooks": [{"type": "command", "command": f"/usr/bin/python3 {script} --codex", "timeout": 9}]},
+        ]}}))
+        self.assertTrue(session_hook.install_codex(bad_root, script))
+        text = (bad_root / "hooks.json").read_text()
+        self.assertTrue(text.endswith("\n") and "\n  " in text)
+        cmds = [h["command"] for e in json.loads(text)["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertEqual(len(cmds), 1)
+        # UUIDv7 codex rollout fast path
+        ts_ms = int(time.time() * 1000)
+        raw_v7 = ((ts_ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (0x2 << 62) | 0x1234
+        v7_sid = str(uuid.UUID(int=raw_v7))
+        tm = time.localtime(ts_ms / 1000.0)
+        day_dir = self.home / ".codex/sessions" / f"{tm.tm_year:04d}" / f"{tm.tm_mon:02d}" / f"{tm.tm_mday:02d}"
+        day_dir.mkdir(parents=True, exist_ok=True)
+        (day_dir / f"rollout-test-{v7_sid}.jsonl").write_text("{}")
+        self.assertTrue(history.saved(dict(
+            agent="codex", cwd=str(self.home), codexHome=str(self.home / ".codex"), sessionId=v7_sid,
+        )))
+
 
 if __name__ == "__main__":
     unittest.main()

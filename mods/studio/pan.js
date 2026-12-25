@@ -11,7 +11,7 @@ function bounded(offset,viewport,length) {
 
 function geometry(d) {
   const {width,height}=d.frame;
-  const ratio=d.data.ratio;
+  const ratio=d.data.ratio>0 && Number.isFinite(d.data.ratio)?d.data.ratio:1;
   const w=Math.min(Math.max(1,width-32),Math.max(1,height-32)/ratio)*d.zoom;
   const h=w*ratio;
   const x=bounded(d.panX||0,width,w);
@@ -21,8 +21,10 @@ function geometry(d) {
 
 function shift(d,dx,dy) {
   const {w,h,x,y}=geometry(d);
+  const prevX=d.panX||0, prevY=d.panY||0;
   d.panX=bounded(x+dx,d.frame.width,w);
   d.panY=bounded(y+dy,d.frame.height,h);
+  return d.panX!==prevX || d.panY!==prevY;
 }
 
 export function recenter(d) {
@@ -31,7 +33,8 @@ export function recenter(d) {
 
 export function zoomTo(d,value,point) {
   const next=Math.max(.25,Math.min(4,value));
-  if(!d.frame || !d.data?.file) return;
+  if(!d.frame || !d.data?.file) return false;
+  const prevZoom=d.zoom, prevX=d.panX||0, prevY=d.panY||0;
   const {x,y}=geometry(d);
   const scale=next/d.zoom;
   const ax=point?point.x-d.frame.width/2:0;
@@ -40,6 +43,7 @@ export function zoomTo(d,value,point) {
   d.panX=ax+(x-ax)*scale;
   d.panY=ay+(y-ay)*scale;
   shift(d,0,0);
+  return d.zoom!==prevZoom || d.panX!==prevX || d.panY!==prevY;
 }
 
 function release(d,cx) {
@@ -53,7 +57,9 @@ export function picture(d) {
   const area=div().id("picture-"+d.path).relative().flex_1().w_full().min_h(0)
     .overflow_hidden().bg(theme().chrome)
     .on_size_change((size,cx)=>{
-      d.frame={width:size.width/zoom,height:size.height/zoom};
+      const width=size.width/zoom, height=size.height/zoom;
+      if(d.frame?.width===width && d.frame?.height===height) return;
+      d.frame={width,height};
       if(d.data?.file) shift(d,0,0);
       cx.notify();
     });
@@ -69,22 +75,21 @@ export function picture(d) {
     .on_window_mouse_move((e,cx)=>{
       if(!d.drag) return;
       if(e.pressed_button!=="left" || !d.data?.file) return release(d,cx);
-      shift(d,(e.position.x-d.drag.x)/zoom,(e.position.y-d.drag.y)/zoom);
+      const moved=shift(d,(e.position.x-d.drag.x)/zoom,(e.position.y-d.drag.y)/zoom);
       // Anchor on each move so reversing at the limit responds immediately.
       d.drag={x:e.position.x,y:e.position.y};
-      cx.notify();
+      if(moved) cx.notify();
     })
     .on_window_mouse_up("left",(_,cx)=>release(d,cx))
     .on_scroll_wheel((e,cx)=>{
       if(d.drag || !d.data?.file) return;
-      shift(d,e.delta.x/zoom,e.delta.y/zoom);
+      const moved=shift(d,e.delta.x/zoom,e.delta.y/zoom);
       cx.stop_propagation();
-      cx.notify();
+      if(moved) cx.notify();
     })
     .on_pinch((e,cx)=>{
       const p=e.local_position;
-      zoomTo(d,d.zoom*(1+e.delta),p?{x:p.x/zoom,y:p.y/zoom}:null);
-      cx.notify();
+      if(zoomTo(d,d.zoom*(1+e.delta),p?{x:p.x/zoom,y:p.y/zoom}:null)) cx.notify();
     })
     .child(image(d.data.file).absolute().left(left).top(top).w(w).h(h));
 }

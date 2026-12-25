@@ -39,7 +39,9 @@ def _options_from_labels(agent, labels):
     settings = options(agent, raw)
     mcp = _label(labels, "mcp")
     if mcp is not None:
-        settings["require_mcp"] = mcp.split(",")
+        items = [item.strip() for item in mcp.split(",") if item.strip()]
+        if items:
+            settings["require_mcp"] = items
     scope = _label(labels, "scope")
     if scope is not None:
         settings["mcp_scope"] = scope
@@ -72,7 +74,7 @@ def recover_template_options(agent, address, *, retries=1, delay=0.2):
                 return None
             settings = _options_from_labels(agent, labels or {})
             return settings if (settings or row.get("template") == agent) else None
-        except OSError:
+        except (OSError, ValueError):
             if attempt + 1 >= total:
                 return None
             time.sleep(delay)

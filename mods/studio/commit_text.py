@@ -53,7 +53,6 @@ def commit(args, data):
             if not os.path.samestat(before, now) or now.st_ctime_ns != before.st_ctime_ns:
                 raise ConflictError("File changed during save")
             os.replace(tmp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
-            verify(parent, path.name, hashlib.sha256(data).hexdigest())
         finally:
             try:
                 os.unlink(tmp, dir_fd=parent)
@@ -66,9 +65,11 @@ def commit(args, data):
 
 if __name__ == "__main__":
     stream = sys.stdin.buffer
-    request = json.loads(stream.readline())
     try:
+        request = json.loads(stream.readline())
         result = commit(request["args"], stream.read(LIMIT + 1))
     except ConflictError:
         result = {"error": "远端文件已变化，未覆盖"}
+    except (OSError, ValueError):
+        result = {"error": "无法写入远端文件，请检查路径、权限和剩余空间"}
     print(json.dumps(result, ensure_ascii=False))

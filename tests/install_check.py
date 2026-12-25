@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
         assert (root/'mods/studio-home'/name).read_bytes()==(Path('mods/studio-home')/name).read_bytes()
     for name in ('changes.js','branch_visibility.js','branch_ui.js','review.js','git_history.py','git.js','git_mirror.py','git_worker.py','branches.js','branch_status.js','workspaces.js','render','lid','services.js','controls.js','slides.py','annotate','web','save-as','transfer.py','transfer_io.py','private_names.py','ferret_bridge.py','transfer.js'):
         assert (root/'mods/studio'/name).is_file()
-    for name in ('__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'):
+    for name in ('__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py','launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'):
         assert (root/'mods/studio/runtime'/name).is_file()
     for name in ('codex.md','agy.md','mcode.md'):
         assert (root/'mods/studio/templates'/name).is_file()
@@ -94,4 +94,15 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
     try: install.deploy(root,{Path('mods/studio/main.js'):Path('mods/studio/main.js')})
     except FileNotFoundError as error: assert 'changes.js' in str(error)
     else: raise AssertionError('incomplete import set installed')
+    # Symlinked backups directory must be rejected before chmod or staging.
+    sym_home = root/'sym-home'
+    sym_home.mkdir()
+    (sym_home/'mods/menu').mkdir(parents=True)
+    (sym_home/'mods/menu/main.js').write_text('export default class Menu {}')
+    outside = root/'outside-backups'
+    outside.mkdir()
+    (sym_home/'backups').symlink_to(outside)
+    try: install.install(sym_home, icon)
+    except ValueError as error: assert '符号链接' in str(error)
+    else: raise AssertionError('installer followed symlinked backups directory')
     print('Reinstall, dependency check, backup and rollback passed')

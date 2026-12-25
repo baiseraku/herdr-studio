@@ -5,16 +5,22 @@ import { action, icon } from "./ui.js";
 import { states } from "./sessions.js";
 
 const bridge=()=>appHome()+"/mods/studio/runtime/dormancy.py";
-const indexKey="studio.agentSleep", prefKey="studio.autoSleep", draftKey="studio.protectedEdits";
-const delay=15*60*1000;
+const indexKey="studio.agentSleep", versionKey="studio.agentSleepVersion", prefKey="studio.autoSleep", draftKey="studio.protectedEdits";
+const delay=15*60*1000, lockTtl=40000;
 const keyOf=(address,created)=>address+"@"+created;
 const autoEnabled=()=>shared(prefKey)!==false;
+const sleepVersion=()=>shared(versionKey)||0;
+const bumpVersion=()=>{const next=sleepVersion()+1;setShared(versionKey,next);return next;};
 
 async function call(...args) {
   const r=await exec("/usr/bin/python3",["-I","-B",bridge(),...args],{timeout:16000});
   if(r.code!==0) throw Error("无法调用 Studio 休眠助手，请重新安装 Studio");
   const data=JSON.parse(r.stdout);
-  if(!data.ok) throw Error(data.error);
+  if(!data.ok) {
+    const err=Error(data.error);
+    err.refused=true;
+    throw err;
+  }
   return data;
 }
 
@@ -24,7 +30,7 @@ export function protectEdits(view,cx) {
   const ids=[];
   for(const pair of view.sessions.values()) {
     if(pair.terminal && [pair.mine,pair.remote].some(source=>
-      states(source).some(s=>s.draft || s.transfer || s.saving))) ids.push(pair.terminal);
+      states(source).some(s=>s.draft || s.transfer || s.draft?.saving))) ids.push(pair.terminal);
   }
   const token=JSON.stringify(ids.sort());
   if(token===view.editToken) return;
@@ -76,37 +82,48 @@ export function candidates(view,rows,now,enabled) {
 }
 
 function busy(row) {
-  const op=shared("studio.sleepOperation");
-  return op && op.until>Date.now() && op.until<=Date.now()+20000 && (!row || op.key===row.key);
+  const op=shared("studio.sleepOperation"), now=Date.now();
+  return op && op.until>now && op.until<=now+lockTtl && (!row || op.key===row.key);
 }
 
-function update(items) {
+function update(items,expectedVersion=null) {
+  if(expectedVersion!==null && sleepVersion()!==expectedVersion) return;
   if(JSON.stringify(items)!==JSON.stringify(shared(indexKey))) setShared(indexKey,items);
 }
 
-function request(row,mode,cx) {
-  if(busy()) return;
+function request(row,mode,cx,onRefused) {
+  if(busy()) return false;
   const live=snapshot().find(r=>r.key===row.key);
   if(!live || (mode==="wake"?!live.sleeping:!live.idle) || (mode==="auto" && !autoEnabled())) {
     if(mode==="sleep") notify({title:"请切到其他对话，确认没有草稿、子任务或固定标记",level:"warning"});
-    return;
+    return false;
   }
-  const op={key:row.key,mode,until:Date.now()+20000};
+  const op={key:row.key,mode,until:Date.now()+lockTtl};
   setShared("studio.sleepOperation",op);
   cx.spawn(async cx=>{
     try {
       const latest=snapshot().find(r=>r.key===row.key);
       if(!latest || (mode==="wake"?!latest.sleeping:!latest.idle) || (mode==="auto" && !autoEnabled())) return;
       await call(mode,row.id,String(row.created));
+      bumpVersion();
       update({...shared(indexKey),[row.id]:{created:row.created,sleeping:mode!=="wake"}});
     } catch(e) {
-      if(mode!=="auto") notify({title:e.message||"操作未完成，请重试",level:"warning"});
-      try { update((await call("scan")).items); } catch {}
+      if(mode==="auto" && e?.refused) {
+        onRefused?.();
+      } else {
+        if(mode!=="auto") notify({title:e.message||"操作未完成，请重试",level:"warning"});
+        const ver=sleepVersion();
+        try {
+          const data=await call("scan");
+          if(shared("studio.sleepOperation")?.until===op.until) update(data.items,ver);
+        } catch {}
+      }
     } finally {
       if(shared("studio.sleepOperation")?.until===op.until) setShared("studio.sleepOperation",null);
       cx.notify();
     }
   });
+  return true;
 }
 
 // Run only from the persistent status bar. Timers merely schedule a render;
@@ -119,13 +136,16 @@ export function watchSleep(view,cx) {
   const active=rows.filter(r=>r.active && r.sleeping);
   const waiting=new Set(active.map(r=>r.key));
   if(view.wakeAttempts) for(const key of view.wakeAttempts) if(!waiting.has(key)) view.wakeAttempts.delete(key);
-  if(view.sleepChecking || busy()) return;
+  if(view.sleepChecking || view.wakePending || busy()) return;
   view.wakeAttempts??=new Set();
   const wake=active.find(r=>!view.wakeAttempts.has(r.key));
   if(wake) {
-    view.wakeAttempts.add(wake.key);
+    view.wakePending=wake.key;
     cx.spawn(async cx=>{
-      if(!view.closed && snapshot().some(r=>r.key===wake.key && r.active)) request(wake,"wake",cx);
+      if(view.wakePending===wake.key) view.wakePending=null;
+      if(!view.closed && snapshot().some(r=>r.key===wake.key && r.active)) {
+        if(request(wake,"wake",cx)) view.wakeAttempts.add(wake.key);
+      }
     });
     return;
   }
@@ -134,20 +154,27 @@ export function watchSleep(view,cx) {
     view.sleepChecking=true;
     view.sleepSignature=signature;
     view.sleepScan=now;
+    const ver=sleepVersion();
     cx.spawn(async cx=>{
       try {
         const data=await call("scan");
-        if(!view.closed && !busy()) update(data.items);
+        if(!view.closed && !busy()) update(data.items,ver);
       } catch { /* Keep wake controls available while runtime reloads. */ }
       finally { view.sleepChecking=false;if(!view.closed) cx.notify(); }
     });
     return;
   }
   if(due.length) {
-    const row=due[0];
-    view.idleSince.get(row.key).retry=now+60000;
+    const row=due[0], entry=view.idleSince.get(row.key);
+    entry.retry=now+60000;
     cx.spawn(async cx=>{
-      if(!view.closed && view.idleSince.has(row.key)) request(row,"auto",cx);
+      if(!view.closed && view.idleSince.get(row.key)===entry) {
+        request(row,"auto",cx,()=>{
+          if(view.idleSince?.get(row.key)!==entry) return;
+          entry.fails=(entry.fails||0)+1;
+          entry.retry=Date.now()+Math.min(delay,60000*(2**Math.min(entry.fails,4)));
+        });
+      }
     });
   }
 }

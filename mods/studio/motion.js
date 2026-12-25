@@ -8,12 +8,13 @@ import { addWorkspace } from "./workspaces.js";
 // Measure the space left for the two cards, excluding the workspace sidebar.
 // Use different entry/exit widths so small resize events don't flip the layout.
 const key="studio.compact", railWidth=44;
+const inactive=()=>typeof host==="function" && host()?.active===false;
 export let moving=false;
 let owner;
 export function stopMotion(view) {
   const was=view.move;
   view.move=null;
-  if(was && !was.active && view.closed && shared(key)) setShared(key,null);
+  if(was && !was.active && view.closed && !inactive() && shared(key)) setShared(key,null);
   if(owner===view) {
     moving=false;
     owner=null;
@@ -94,7 +95,7 @@ function settle(view,frame,mode,cx) {
     if(frame.main.hidden) show("main",true);
     if(mode.hidden!==!!frame.panel.hidden) show("preview",!mode.hidden);
     resize("preview",mode.size);
-    if(shared(key)) setShared(key,null);
+    if(!inactive() && shared(key)) setShared(key,null);
   }
   stopMotion(view);
   cx.notify();
@@ -106,7 +107,7 @@ function animate(view,frame,mode,cx) {
   const move=view.move={...mode};
   owner=view;
   moving=true;
-  if(mode.active) setShared(key,mode);
+  if(mode.active && !inactive()) setShared(key,mode);
   const began=Date.now();
   cx.spawn(async cx=>{
     try {
@@ -132,7 +133,7 @@ function animate(view,frame,mode,cx) {
 
 function adapt(view,cx,action) {
   const frame=measure();
-  if(!frame || view.closed) return;
+  if(!frame || view.closed || inactive()) return;
   const {panel,free,strip}=frame;
   const saved=shared(key);
   const original=saved||view.move||{size:panel.size,hidden:!!panel.hidden};
@@ -155,6 +156,7 @@ export function startMotion(view,cx) {
   cx.spawn(async cx=>{
     while(!view.closed) {
       const command=await nextCommand();
+      if(view.closed) break;
       if(command==="add-workspace") cx.spawn(()=>addWorkspace(view));
       if(command==="preview") adapt(view,cx,"toggle");
       if(command==="open-preview") adapt(view,cx,"preview");
@@ -197,7 +199,7 @@ export function transition(view,cx) {
       view.free=free;
       cx.spawn(async cx=>{
         await cx.sleep(1);
-        if(view.measurement===stamp) adapt(view,cx);
+        if(!view.closed && view.measurement===stamp) adapt(view,cx);
       });
     }
   }

@@ -33,11 +33,17 @@ function saveTitle(view) {
 
 function titleEditor(view,t) {
   return v_flex().id("workspace-rename").w_full().p(10).gap(8).text_size(13).text_color(t.foreground)
+    .track_focus(view.handle)
+    .on_key_down((e,cx)=>{
+      if(e.key==="escape") {cx?.stop_propagation?.();closeOverlay(view.overlay);}
+    })
     .child(div().font_medium().child("重命名工作区"))
     .child(h_flex().h(34).px(8).items_center().rounded(7).bg(t.surface)
       .child(Input.new(view.titleInput).flex_1().min_w(0).h_full()))
-    .child(h_flex().items_center().gap(6)
-      .child(div().flex_1().text_size(12).text_color(t.muted).child("清空可恢复文件夹名"))
+    .child(div().text_size(12).text_color(t.muted).child("清空可恢复文件夹名"))
+    .child(h_flex().items_center().justify_end().gap(6)
+      .child(div().id("cancel-title").rounded(7).px(10).py(6).text_color(t.muted).hover(x=>x.bg(t.hover))
+        .cursor_pointer().on_click(()=>closeOverlay(view.overlay)).child("取消"))
       .child(div().id("save-title").rounded(7).px(10).py(6).bg(t.selected).text_color(t.accent)
         .cursor_pointer().on_click(()=>saveTitle(view)).child("保存")));
 }

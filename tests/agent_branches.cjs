@@ -95,7 +95,7 @@ function click(view,id,api) {
     InputState:{new:()=>input},Input:{new:widget},
     action:(id,glyph,label,tip,fn)=>{clicks.set(id,(_,cx)=>fn(cx));return widget();}
   };
-  const jobs=bundle(["agent_branch"],host,"prepareBranch,observeBranches,startCollection");
+  const jobs=bundle(["agent_branch"],host,"prepareBranch,abandonBranch,observeBranches,startCollection");
   const status=bundle(["branch_status"],host,"gitScope,chooseRepo,refreshGit,branchHeight");
   const launch=bundle(["workspaces","launch"],{...host,...jobs},"initLaunch,launchMenu,launchTarget,workspaceFolder");
   const api=bundle(["branch_visibility","branch_ui","branches"],{...host,...gitAPI,...status,...jobs,...launch},"initBranches,branchMenu");
@@ -345,6 +345,23 @@ function click(view,id,api) {
   assert.equal(git("-C",tracked,"rev-parse","--abbrev-ref","@{u}"),"origin/fix/test");
   assert.equal(git("branch","--show-current"),"main");
   assert.equal(fs.readFileSync(example,"utf8"),"unsaved");
+  // Re-adopt valid Studio marker when frontend lost prior record.
+  machine=null;
+  state.set("studio.agentBranches",{});
+  const readopt=await popup();
+  await choose(readopt,"refs/heads/agent/图表");
+  assert.equal(await start(readopt),secondDir);
+  assert(jobsNow().some(e=>e.job.folder===secondDir),"re-adopted marker must be registered");
+  // Allow launching main when root is checked out on a non-main branch.
+  git("checkout","--","example");
+  git("switch","-c","feature-root");
+  const launchMain=await popup();
+  await choose(launchMain,"refs/heads/main");
+  const mainWorktree=await start(launchMain);
+  assert.equal(git("-C",mainWorktree,"branch","--show-current"),"main");
+  assert.equal(jobsNow().find(e=>e.job.folder===mainWorktree).job.base,null);
+  assert.equal(await jobs.abandonBranch(mainWorktree,null),true);
+  assert(!fs.existsSync(mainWorktree),"abandoned fresh worktree must be removed");
   assert.deepEqual(alerts,[]);
   console.log("Independent Agent checkouts, shared branch conversations, workspace and branch menus, reuse, tracking and guarded post-merge cleanup passed");
 })().finally(()=>fs.rmSync(root,{recursive:true,force:true})).catch(e=>{console.error(e);process.exitCode=1;});

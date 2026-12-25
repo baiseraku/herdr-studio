@@ -86,6 +86,35 @@ class Transfers(unittest.TestCase):
             source = self.root / name
             source.write_bytes(b'data')
             self.assertEqual(tx.upload_data(source, 100), b'data')
+        token = 'ecd3bf6e021c4cf19c2aad13dd0a3b68'
+        for blocked in (
+            '/Users/alice/.config/gh/hosts.yml',
+            '/Users/alice/.codex/sessions/2026/a.jsonl',
+            '/Users/alice/.ssh/config',
+            '/Users/alice/.aws/config',
+            '/Users/alice/.hidden/foo.txt',
+            f'/Users/alice/.herdr-studio.studio-{token}',
+            f'/Users/alice/.secret.studio-{token}/notes.md',
+            '/Users/alice/.myproj.studio-abc/notes.md',
+        ):
+            self.assertTrue(tx.private_absolute_path(blocked), blocked)
+        for allowed in (
+            f'/Users/alice/work/.herdr-studio.studio-{token}/notes.md',
+            f'/Users/alice/work/.myproj.studio-{token}/notes.md',
+            f'/Users/alice/work/.myproj.studio-{token}/.cache/tmp/data.bin',
+            f'/Users/alice/work/.myproj.studio-{token}/.github/workflows/ci.yml',
+        ):
+            self.assertFalse(tx.private_absolute_path(allowed), allowed)
+        for rel in ('.config/gh/hosts.yml', '.codex/sessions/2026/a.jsonl', '.hidden-dir/foo.txt'):
+            secret_file = self.root / rel
+            secret_file.parent.mkdir(parents=True, exist_ok=True)
+            secret_file.write_bytes(b'data')
+            with self.assertRaises(tx.TransferError, msg=rel):
+                tx.upload_data(secret_file, 100)
+        wt_file = self.root / f'.myproj.studio-{token}' / 'ok.txt'
+        wt_file.parent.mkdir(parents=True, exist_ok=True)
+        wt_file.write_bytes(b'ok')
+        self.assertEqual(tx.upload_data(wt_file, 100), b'ok')
 
     def test_native(self):
         run = subprocess.run
@@ -116,6 +145,20 @@ class Transfers(unittest.TestCase):
         link_parent.symlink_to(self.host)
         tx.transfer('copy', str(self.local), str(link_parent / 'via-link.bin'), {})
         self.assertTrue((self.host / 'via-link.bin').is_file())
+        # Symlinked root must be rejected by destination() / receive().
+        args_link = dict(root=str(link_parent), relative='via-root-link.bin', digest=tx.digest(b'ok'))
+        self.assertIn('error', endpoint.receive(args_link, b'ok'))
+        self.assertFalse((self.host / 'via-root-link.bin').exists())
+        with self.assertRaises(OSError):
+            endpoint.publish(link_parent, 'via-root-link.bin', [b'ok'])
+        # receive() catches TransferError (invalid relative path or unsupported hard link).
+        bad_rel = dict(root=str(self.host), relative='../escape', digest=tx.digest(b'no'))
+        self.assertIn('error', endpoint.receive(bad_rel, b'no'))
+        with patch.object(endpoint.os, 'link', side_effect=OSError(endpoint.errno.ENOTSUP, 'unsupported')):
+            res = endpoint.receive(dict(root=str(self.host), relative='nolink.bin', digest=tx.digest(b'x')), b'x')
+            self.assertIn('硬链接', res['error'])
+        with self.assertRaises(tx.TransferError):
+            tx.transfer('download', '/Users/alice/.ssh/config', str(self.output), {'on': 'test-machine'})
 
     def test_mirror(self):
         (self.root / '.ferret').mkdir()

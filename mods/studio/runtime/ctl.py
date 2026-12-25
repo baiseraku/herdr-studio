@@ -47,6 +47,15 @@ def cmd_list(agent=None):
     return dict(ok=True, instances=rows)
 
 
+def _expected_matches(row, expected):
+    if expected is None:
+        return True
+    actual = row.get("helperOptions") or {}
+    if any(actual.get(k) != expected.get(k) for k in ("require_mcp", "mcp_scope")):
+        return False
+    return all(actual.get(k) == v for k, v in expected.items())
+
+
 def cmd_verify(agent, address, pid, expected=None):
     if agent not in store.AGENTS or not address or type(pid) is not int or pid < 2:
         return dict(ok=True, verified=False, sleeping=False)
@@ -57,18 +66,16 @@ def cmd_verify(agent, address, pid, expected=None):
             continue
         if store.sleeping(row):
             if pid == row.get("launcherPid"):
+                if not _expected_matches(row, expected):
+                    return dict(ok=True, verified=False, sleeping=False)
                 return dict(ok=True, verified=True, sleeping=True,
                             instanceId=row.get("instanceId"),
                             launcherPid=row.get("launcherPid"), childPid=0)
             continue
         if (row.get("state") == "running" and pid in (row.get("launcherPid"), row.get("childPid"))
                 and store.not_exited(row.get("childPid"))):
-            if expected is not None:
-                actual = row.get("helperOptions") or {}
-                if any(actual.get(k) != expected.get(k) for k in ("require_mcp", "mcp_scope")):
-                    return dict(ok=True, verified=False, sleeping=False)
-                if not all(actual.get(k) == v for k, v in expected.items()):
-                    return dict(ok=True, verified=False, sleeping=False)
+            if not _expected_matches(row, expected):
+                return dict(ok=True, verified=False, sleeping=False)
             return dict(ok=True, verified=True, sleeping=False,
                         instanceId=row.get("instanceId"),
                         launcherPid=row.get("launcherPid"), childPid=row.get("childPid"))
@@ -190,7 +197,8 @@ def cmd_discover(codex_home=None):
             if not store.not_exited(row.get("launcherPid")):
                 store.update_instance(row["instanceId"], None, expected=row, prune=False)
                 continue
-            existing = next((s for s in sessions if s["herdrAddress"] == row.get("herdrAddress")), None)
+            addr = row.get("herdrAddress")
+            existing = next((s for s in sessions if addr and s.get("herdrAddress") == addr), None)
             if existing:
                 existing.update(canAutoRestore=False, blockingReason="unverified_terminal")
                 continue
@@ -217,9 +225,11 @@ def cmd_discover(codex_home=None):
 def cmd_control(action, instances, timeout=8.0, expected=None):
     if action not in ("stop_for_switch", "resume", "status"):
         raise store.StoreError("invalid_action")
-    results = []
-    for instance in dict.fromkeys(instances):
+    targets = list(dict.fromkeys(instances))
+    for instance in targets:
         store.valid_instance(instance)
+    results = []
+    for instance in targets:
         result = dict(instanceId=instance, ok=False, status="error",
                       sessionId=None, childPid=None, error=None)
         try:
@@ -234,7 +244,10 @@ def cmd_control(action, instances, timeout=8.0, expected=None):
                           sessionId=reply.get("sessionId"), childPid=reply.get("childPid"),
                           error=reply.get("error"))
         except store.StoreError as exc:
-            result["error"] = exc.code if exc.code == "studio_sleeping" else "launcher_unavailable"
+            result["error"] = (
+                exc.code if exc.code in ("studio_sleeping", "store_busy")
+                else "launcher_unavailable"
+            )
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             result["error"] = "launcher_unavailable"
         results.append(result)

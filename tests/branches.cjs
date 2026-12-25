@@ -30,7 +30,7 @@ const exec=async (cmd,args,options)=>{
   assert.equal(options.on,on);
   return run(cmd,args,options.cwd);
 };
-const api=new Function("exec","appHome",src("git")+";return {branches,dirty,locate,switchBranch}")(exec,()=>"/studio-test");
+const api=new Function("exec","appHome",src("git")+";return {branches,dirty,localName,locate,switchBranch}")(exec,()=>"/studio-test");
 const scope={cwd:root,on:null};
 let repo,rows;
 const write=(file,text)=>fs.writeFileSync(path.join(cwd,file),text);
@@ -127,7 +127,56 @@ const change=(name,guard=()=>true)=>api.switchBranch(repo,rows.find(r=>r.name===
   assert.equal(switches,0);
   assert.equal(await change("next"),"next");
   assert.equal(switches,1);
+  assert.equal(api.localName({remote:true,name:"noslash"}),"");
+  assert.equal(api.localName({remote:true,name:"origin/feat/a"}),"feat/a");
   bridge=()=>({error:"远端连接不可用"});
   await assert.rejects(api.locate(scope),/远端连接/);
+  // Injected readTextFile tests: throw falls back to mirrorGit without negative caching;
+  // write (switchBranch) bypasses negative cache; dirty() runs git status once.
+  let probeCalls=0,statusCalls=0,probeMode="throw",probeMirror=null;
+  const probeExec=async (cmd,args,options)=>{
+    if(cmd==="/usr/bin/python3") {
+      probeCalls++;
+      return {code:0,stdout:JSON.stringify(probeMirror?probeMirror(args[3],JSON.parse(args[4])):{local:true})};
+    }
+    if(cmd==="env" && args.includes("status")) statusCalls++;
+    return run(cmd,args,options.cwd);
+  };
+  const readTextFile=async file=>{
+    if(probeMode==="throw") throw Error("EACCES");
+    if(probeMode==="bound" && file===path.join(cwd,".ferret/binding.json")) return "{}";
+    return null;
+  };
+  const probed=new Function("exec","appHome","readTextFile",
+    src("git")+";return {branches,dirty,locate,switchBranch}")(probeExec,()=>"/studio-test",readTextFile);
+  // 1) All readTextFile calls throwing must NOT classify as local or populate negative cache.
+  probeMirror=()=>({mirror:{local:cwd,root:"/remote",binding:"b1"},repo:{cwd:"/remote",gitDir:"/remote/.git",head:"refs/heads/main",branch:"main",commit:"1"}});
+  const firstProbe=await probed.locate({cwd,on:null});
+  assert.equal(firstProbe.mirror.binding,"b1");
+  assert.equal(probeCalls,1);
+  await probed.locate({cwd,on:null});
+  assert.equal(probeCalls,2,"throwing readTextFile must not write negative cache");
+  // 2) Clean local repo: readTextFile returning null caches negative, dirty() runs status only once.
+  probeMode="none";probeMirror=null;probeCalls=0;statusCalls=0;
+  const localInfo=await probed.locate({cwd,on:null});
+  assert.equal(probeCalls,0);
+  const localRows=await probed.branches(localInfo.repo);
+  assert.equal(await probed.dirty(localInfo.repo),false);
+  assert.equal(statusCalls,1,"dirty() on clean repo must run git status only once");
+  // 3) Newly bound mirror during negative cache TTL must be caught by switchBranch before local git switch.
+  probeMode="bound";
+  probeMirror=()=>({mirror:{local:cwd,root:"/remote",binding:"b2"},repo:{cwd:"/remote",gitDir:"/remote/.git",head:"refs/heads/main",branch:"main",commit:"1"}});
+  const headBefore=git("branch","--show-current");
+  await assert.rejects(
+    probed.switchBranch(localInfo.repo,localRows.find(r=>r.name==="fix/demo"),()=>true),
+    /镜像绑定已变化/
+  );
+  await assert.rejects(
+    probed.switchBranch(localInfo.repo,{name:"created-while-bound",create:true},()=>true),
+    /镜像绑定已变化/
+  );
+  assert.equal(probeCalls,2,"switchBranch must bypass negative cache and revalidate via mirrorGit");
+  assert.equal(git("branch","--show-current"),headBefore);
+  assert.equal(git("branch","--list","created-while-bound"),"");
   console.log("Branch picker, switch, conflict, ignored files, tracking, worktree and detached HEAD passed");
 })().finally(()=>fs.rmSync(root,{recursive:true,force:true})).catch(e=>{console.error(e);process.exitCode=1;});

@@ -7,7 +7,7 @@ fs.mkdirSync(".cache",{recursive:true});
 const root=fs.mkdtempSync(path.resolve(".cache/review-"));
 const calls=[],tasks=[],view={s:{changes:true}},s=view.s;
 const scope={key:"tab",pane:"one",cwd:root};
-let tick,working=false;
+let tick,working=false,locates=0,previewIsHidden=false;
 const cx={spawn:fn=>tasks.push(fn(cx)),notify(){},sleep:async()=>{},timer:{every(ms,fn){tick=()=>fn(cx);return {};}}};
 async function flush(){while(tasks.length)await Promise.all(tasks.splice(0));}
 const run=(cmd,args)=>{
@@ -19,12 +19,13 @@ const git=(...args)=>run("git",["-c","user.name=Studio","-c","user.email=studio@
 const bindings={
   parsePatch,gitScope:()=>scope,shared:()=>null,appHome:()=>process.cwd(),
   readTextFile:f=>fs.readFileSync(f,"utf8"),agents:()=>working?[{pane:"one",status:"working"}]:[],
-  host:()=>({visible:true}),exec:async(cmd,args,opts)=>{
+  host:()=>({visible:true}),layout:()=>({children:[{id:"workspace",children:[{id:"preview",hidden:previewIsHidden}]}]}),
+  exec:async(cmd,args,opts)=>{
     assert(opts.timeout>36000);
     assert.equal(opts.cwd,root);calls.push(JSON.parse(args.at(-1)));
     return run(cmd==="/usr/bin/python3"?"python3":cmd,args);
   },
-  locate:async()=>({repo:{cwd:root,on:null,gitDir:root+"/.git",head:"refs/heads/main"}})
+  locate:async()=>{locates++;return {repo:{cwd:root,on:null,gitDir:root+"/.git",head:"refs/heads/main"}};}
 };
 const api=new Function(...Object.keys(bindings),src("review")+
   ";return {watchReview,expandCommit,moreHistory,openDiff,back}")(...Object.values(bindings));
@@ -45,11 +46,16 @@ const api=new Function(...Object.keys(bindings),src("review")+
   api.moreHistory(view,cx);await flush();
   assert.equal(data.commits.length,31);assert(!data.more);
   const sha=data.commits[30].sha;
+  const locatesBefore=locates;
   api.expandCommit(view,cx,sha);await flush();assert.equal(s.files[0].kind,"A");
   api.openDiff(view,cx,s.files[0],sha);await flush();
   assert.equal(s.data.patch.rows.at(-1).text,"base");
+  assert.equal(locates,locatesBefore,"commit and patch queries should reuse active repo without extra locate()");
   const n=calls.length;tick();await flush();assert.equal(calls.length,n);
   api.back(s);assert.equal(s.expanded,sha);
+  previewIsHidden=true;const callsBeforeHidden=calls.length;tick();await flush();
+  assert.equal(calls.length,callsBeforeHidden,"hidden preview panel must skip reviewTimer refresh");
+  previewIsHidden=false;
   for(const key of ["work","index"]) {
     api.openDiff(view,cx,data[key][0]);await flush();
     assert.equal(s.data.patch.rows.at(-1).text,key);

@@ -119,5 +119,19 @@ const step=async view=>{
   assert(!row().sleeping);
   core[0].created_ms=101;
   assert(!row(),"reused terminal must not inherit sleep controls");
+  // Regression checks: busy wake does not lock wakeAttempts; refused auto skips redundant scan.
+  core[0].created_ms=100;
+  record={created:100,sleeping:true};
+  options.set("studio.agentSleep",{t4:{created:100,sleeping:true}});
+  options.set("studio.sleepOperation",{key:"other@1",mode:"sleep",until:now+5000});
+  active=true;
+  const v2={};
+  mod.watchSleep(v2,cx);await flush();
+  assert(!v2.wakeAttempts?.has("t4@100"),"skipped wake due to busy must not lock wakeAttempts");
+  options.set("studio.sleepOperation",null);
+  requests.length=0;
+  mod.watchSleep(v2,cx);await flush();
+  assert.deepEqual(requests,["wake"]);
+  assert(!row().sleeping);
   console.log("Three harnesses, timer, drafts, focus, children, pins, wake/retry and ID reuse passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

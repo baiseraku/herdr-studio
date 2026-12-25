@@ -44,6 +44,45 @@ class HarnessIcons(unittest.TestCase):
                 apply_icons(home)
             self.assertEqual(list(outside.iterdir()), [])
             (home/ICONS).unlink()
+            # Icon directory as regular file is rejected.
+            (home/ICONS).write_text('not a dir')
+            with self.assertRaises(ValueError):
+                apply_icons(home)
+            (home/ICONS).unlink()
+            # Symlinked backups directory is rejected before writing icons.
+            (home/'backups').symlink_to(outside)
+            with self.assertRaises(ValueError):
+                apply_icons(home)
+            self.assertFalse((home/ICONS).exists())
+            (home/'backups').unlink()
+            # programs.json as directory is rejected.
+            table.unlink()
+            table.mkdir()
+            with self.assertRaises(ValueError):
+                apply_icons(home)
+            table.rmdir()
+
+    def test_toctou_rollback(self):
+        import os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            table = home/'programs.json'
+            table.write_text('{"programs":{}}')
+            real_replace = os.replace
+            mutated = {'done': False}
+
+            def race(src, dst):
+                real_replace(src, dst)
+                if not mutated['done'] and Path(dst).parent == home/ICONS:
+                    mutated['done'] = True
+                    table.write_text('{"programs":{"other":{"run":["x"]}}}')
+
+            with patch('harness_icons.os.replace', side_effect=race):
+                with self.assertRaises(RuntimeError):
+                    apply_icons(home)
+            self.assertEqual(list((home/ICONS).iterdir()), [])
+            self.assertEqual(json.loads(table.read_text()), {'programs': {'other': {'run': ['x']}}})
 
     def test_programs(self):
         with tempfile.TemporaryDirectory() as tmp:

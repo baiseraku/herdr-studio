@@ -120,7 +120,19 @@ function reconcileOrder(list,ready) {
   const items=order.items.map(item=>replacements.has(item.id)?
     {...item,id:replacements.get(item.id)}:item)
     .filter(item=>keep.has(item.id) || !ready.has(item.machine));
-  if(starts.length!==order.starts.length || items.length!==order.items.length)
+  const present=new Set(items.map(item=>item.id));
+  const inserted=[];
+  for(const id of replacements.values()) {
+    if(!present.has(id)) {
+      inserted.push({id,machine:null,pinned:false});
+      present.add(id);
+    }
+  }
+  if(inserted.length) {
+    const firstUnpinned=items.findIndex(item=>!item.pinned);
+    items.splice(firstUnpinned<0?items.length:firstUnpinned,0,...inserted);
+  }
+  if(starts.length!==order.starts.length || items.length!==order.items.length || replacements.size)
     setShared(orderKey,{items,starts});
   return origins;
 }
@@ -141,10 +153,7 @@ export async function addWorkspace(view) {
     if(existing) return launchWorkspace(existing);
     const id="pending-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const entry={id,folder,machine:null,pending:true};
-    const latest=pendingSpaces();
-    const match=latest.find(s=>s.folder===folder);
-    if(match) return launchWorkspace(match);
-    savePending([entry,...latest]);
+    savePending([entry,...pending]);
     launchWorkspace(entry);
   } catch {
     // User cancelled or folder picker failed; leave existing workspaces untouched.
@@ -166,15 +175,16 @@ function homeTabs(all) {
   return homes;
 }
 
-function liveFolder(space,all) {
+function liveFolder(space,all,branches) {
   const ids=new Set(space.tabs.map(t=>t.id));
   const cwd=all.find(p=>ids.has(p.tab) && p.cwd)?.cwd;
-  return originalFolder(space,cwd);
+  return originalFolder(space,cwd,branches);
 }
 
-function originalFolder(space,cwd) {
+function originalFolder(space,cwd,branches) {
   if(!cwd) return;
-  const owner=Object.values(shared("studio.agentBranches")||{}).find(e=>e.job && e.on===(space.machine||null) &&
+  const list=branches??Object.values(shared("studio.agentBranches")||{});
+  const owner=list.find(e=>e.job && e.on===(space.machine||null) &&
     (cwd===e.job.folder || cwd.startsWith(e.job.folder+"/")));
   return owner?.job.root||cwd;
 }
@@ -185,29 +195,32 @@ export function workspaceFolder(space,all) {
 
 // The title follows the chosen folder, independently of the launch cwd and
 // Herdr's automatic repo/branch label. Only explicit renames take precedence.
-function titleFolder(space,saved,cwd) {
-  return saved?.titleFolder || originalFolder(space,saved?.folder || space.folder) || cwd;
+function titleFolder(space,saved,cwd,branches) {
+  return saved?.titleFolder || originalFolder(space,saved?.folder || space.folder,branches) || cwd;
 }
 
-export function workspaceTitle(space,all) {
+export function workspaceTitle(space,all,roots,branches) {
   if(space.named || space.pending) return space.name;
-  const saved=shared(rootsKey)?.[space.id];
-  const origin=titleFolder(space,saved) || liveFolder(space,all);
+  const saved=(roots===undefined?shared(rootsKey):roots)?.[space.id];
+  const origin=titleFolder(space,saved,undefined,branches) || liveFolder(space,all,branches);
   return folderName(origin) || saved?.name || space.name;
 }
 
 export function visibleSpaces(list,all) {
   const homes=homeTabs(all);
+  const roots=shared(rootsKey);
+  const branches=Object.values(shared("studio.agentBranches")||{});
   return list.map(space=>{
     const tabs=space.tabs.filter(tab=>!homes.has(tab.id))
       .map((tab,i)=>({...tab,index:i+1}));
-    return {...space,name:workspaceTitle(space,all),tabs};
+    return {...space,name:workspaceTitle(space,all,roots,branches),tabs};
   });
 }
 
 function remember(list,all,ready) {
   const origins=reconcileOrder(list,ready);
   const previous=shared(rootsKey) || {};
+  const branches=Object.values(shared("studio.agentBranches")||{});
   const next={...previous};
   let changed=false;
   const current=new Set(list.map(s=>s.id));
@@ -219,10 +232,10 @@ function remember(list,all,ready) {
   }
   for(const space of list) {
     if(!ready.has(space.machine)) continue;
-    const cwd=liveFolder(space,all);
+    const cwd=liveFolder(space,all,branches);
     const last=previous[space.id];
     const folder=cwd||last?.folder||space.folder;
-    const origin=origins.get(space.id)||titleFolder(space,last,cwd);
+    const origin=origins.get(space.id)||titleFolder(space,last,cwd,branches);
     const name=space.named?space.name:folderName(origin)||last?.name||space.name;
     if(last && last.folder===folder && last.name===name && last.machine===space.machine &&
       last.titleFolder===origin) continue;

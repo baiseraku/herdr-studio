@@ -31,6 +31,13 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
     private var gesture: Gesture?
     private var textInput: TextInput?
     private var selectedNumber: UUID?
+    private var cachedImage: CGImage?
+    private var cachedBounds: CGRect = .zero
+    private var cachedScale: CGFloat = 0
+    private var cachedExcludedID: UUID?
+    private var cachedSelectedNumber: UUID?
+    private var cachedNumberTool = false
+    private var cacheDirty = true
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -50,12 +57,20 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
 
     func geometryChanged() {
         if let input = textInput { placeTextField(input) }
+        cacheDirty = true
         needsDisplay = true
     }
 
     func refresh() {
+        cacheDirty = true
         needsDisplay = true
         onChange?()
+    }
+
+    func cancelGesture() {
+        guard gesture != nil else { return }
+        gesture = nil
+        needsDisplay = true
     }
 
     override func layout() {
@@ -63,26 +78,86 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
         geometryChanged()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        var pages = draft.pages
-        if let gesture {
-            var marks = pages[gesture.page, default: []]
-            marks.removeAll { $0.id == gesture.mark.id }
-            marks.append(gesture.mark)
-            pages[gesture.page] = marks
-        }
-        for (page, marks) in pages {
+    private func drawCommitted(to context: CGContext, dirtyRect: CGRect, excludedID: UUID?) {
+        for (page, marks) in draft.pages {
             let rect = contentRectForPage(page)
             let clip = clipForPage?(page) ?? rect
             guard !rect.isEmpty, clip.intersects(dirtyRect) else { continue }
             context.saveGState()
             context.clip(to: clip)
-            for mark in marks {
+            for mark in marks where mark.id != excludedID {
                 PreviewAnnotationDrawing.draw(mark, in: rect, to: context,
                                               selected: draft.tool == .number && selectedNumber == mark.id)
             }
             context.restoreGState()
+        }
+    }
+
+    private func updateCache(scale: CGFloat, excludedID: UUID?) {
+        cachedBounds = bounds
+        cachedScale = scale
+        cachedExcludedID = excludedID
+        cachedSelectedNumber = selectedNumber
+        cachedNumberTool = (draft.tool == .number)
+        cacheDirty = false
+        guard !draft.pages.isEmpty else {
+            cachedImage = nil
+            return
+        }
+        let w = Int(ceil(bounds.width * scale))
+        let h = Int(ceil(bounds.height * scale))
+        guard w > 0, h > 0, w <= 8192, h <= 8192, w * h <= 16_777_216 else {
+            cachedImage = nil
+            return
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let offscreen = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                        bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) else {
+            cachedImage = nil
+            return
+        }
+        offscreen.translateBy(x: 0, y: CGFloat(h))
+        offscreen.scaleBy(x: scale, y: -scale)
+        offscreen.translateBy(x: -bounds.minX, y: -bounds.minY)
+        drawCommitted(to: offscreen, dirtyRect: bounds, excludedID: excludedID)
+        cachedImage = offscreen.makeImage()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let excludedID: UUID? = switch gesture?.operation {
+        case .moveNumber, .resizeNumber: gesture?.mark.id
+        default: nil
+        }
+        let scale = window?.backingScaleFactor ?? 2
+        if cacheDirty || cachedBounds != bounds || cachedScale != scale ||
+           cachedExcludedID != excludedID || cachedSelectedNumber != selectedNumber ||
+           cachedNumberTool != (draft.tool == .number) {
+            updateCache(scale: scale, excludedID: excludedID)
+        }
+        if let image = cachedImage {
+            let dest = CGRect(x: bounds.minX, y: bounds.minY,
+                              width: CGFloat(image.width) / cachedScale,
+                              height: CGFloat(image.height) / cachedScale)
+            context.saveGState()
+            context.translateBy(x: 0, y: dest.minY + dest.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: dest)
+            context.restoreGState()
+        } else if !draft.pages.isEmpty {
+            drawCommitted(to: context, dirtyRect: dirtyRect, excludedID: excludedID)
+        }
+        if let gesture {
+            let rect = contentRectForPage(gesture.page)
+            let clip = clipForPage?(gesture.page) ?? rect
+            if !rect.isEmpty && clip.intersects(dirtyRect) {
+                context.saveGState()
+                context.clip(to: clip)
+                PreviewAnnotationDrawing.draw(gesture.mark, in: rect, to: context,
+                                              selected: draft.tool == .number && selectedNumber == gesture.mark.id)
+                context.restoreGState()
+            }
         }
     }
 
@@ -122,11 +197,11 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        updateGesture(at: convert(event.locationInWindow, from: nil))
+        updateGesture(at: convert(event.locationInWindow, from: nil), final: false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        updateGesture(at: convert(event.locationInWindow, from: nil))
+        updateGesture(at: convert(event.locationInWindow, from: nil), final: true)
         guard let current = gesture else { return }
         gesture = nil
         let shouldSave: Bool
@@ -139,7 +214,7 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
         refresh()
     }
 
-    private func updateGesture(at point: CGPoint) {
+    private func updateGesture(at point: CGPoint, final: Bool = false) {
         guard var current = gesture else { return }
         let rect = contentRectForPage(current.page)
         guard !rect.isEmpty else { return }
@@ -150,7 +225,15 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
         switch current.operation {
         case .draw:
             if case .pen(var points) = current.mark.shape {
-                if points.last != unit { points.append(unit) }
+                if let last = points.last {
+                    let prev = PreviewAnnotationDrawing.point(last, in: rect)
+                    let next = PreviewAnnotationDrawing.point(unit, in: rect)
+                    if final ? (last != unit) : (hypot(next.x - prev.x, next.y - prev.y) >= 1.5) {
+                        points.append(unit)
+                    }
+                } else {
+                    points.append(unit)
+                }
                 current.mark.shape = .pen(points)
             } else {
                 current.mark.shape = shape(from: current.start, to: unit)
@@ -249,6 +332,7 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
     }
 
     func finishText(commit: Bool = true) {
+        cancelGesture()
         guard let input = textInput else { return }
         let value = inputValue
         textInput = nil

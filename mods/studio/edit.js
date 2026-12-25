@@ -1,4 +1,4 @@
-import { toggleSplit, splitView } from "./scroll.js";
+import { toggleSplit, splitView, disposeSplit } from "./scroll.js";
 import { remoteText, saveRemote } from "./mirror.js";
 import { div } from "gpui-kit";
 import { Editor, h_flex, v_flex } from "gpui-base";
@@ -10,6 +10,20 @@ const markdown=p=>/\.(md|markdown)$/i.test(p);
 const warn=title=>notify({title,level:"warning"});
 function mixedLines(text) {
   return text.includes("\r\n") && /(^|[^\r])\n/.test(text);
+}
+function utf8Bytes(text) {
+  let bytes=0;
+  for(let i=0;i<text.length;i++) {
+    const c=text.charCodeAt(i);
+    if(c<0x80) bytes+=1;
+    else if(c<0x800) bytes+=2;
+    else if(c>=0xd800 && c<=0xdbff && i+1<text.length) {
+      const next=text.charCodeAt(i+1);
+      if(next>=0xdc00 && next<=0xdfff) {bytes+=4;i++;}
+      else bytes+=3;
+    } else bytes+=3;
+  }
+  return bytes;
 }
 export function editable(s) {
   return !(s.interactive && !s.raw) && !s.on && (!s.remote || !!s.mirror?.writable) && !s.browse && !s.error && !s.diff &&
@@ -27,6 +41,7 @@ function setBase(d,text) {
   d.conflict=null;
   d.confirm=null;
   d.compare=false;
+  d.compareCache=null;
 }
 
 export function beginEdit(view,cx) {
@@ -42,7 +57,7 @@ export function beginEdit(view,cx) {
   s.loading=false;
   view.pair.auto=false;
   code.on("change",(_,cx)=>{
-    if(s.draft!==d) return;
+    if(s.draft!==d || d.syncing) return;
     refreshDirty(d);
     d.confirm=null;
     cx.notify();
@@ -104,9 +119,9 @@ function save(s,cx,replace=false) {
   const snapshot=d.code.value();
   if(!replace && snapshot===d.baseline) return;
   // Restore CRLF for files whose editor normalized line endings.
-  const text=d.original.includes("\r\n") && !/(^|[^\r])\n/.test(d.original)
+  const text=expected.includes("\r\n") && !/(^|[^\r])\n/.test(expected)
     ?snapshot.replace(/\r?\n/g,"\r\n"):snapshot;
-  if(text.length>400000 || text.includes("\0") || encodeURIComponent(text).replace(/%../g,"x").length>1048576) return warn("内容过长或包含空字符，未保存");
+  if(text.length>400000 || text.includes("\0") || utf8Bytes(text)>1048576) return warn("内容过长或包含空字符，未保存");
   d.saving=true;
   d.confirm=null;
   ++s.serial;
@@ -120,6 +135,7 @@ function save(s,cx,replace=false) {
       d.baseline=snapshot;
       d.conflict=null;
       d.compare=false;
+      d.compareCache=null;
       refreshDirty(d);
       d.saved=true;
     } catch(error) {
@@ -138,6 +154,7 @@ function finish(view,cx) {
   refreshDirty(d);
   if(d.dirty && d.confirm!=="discard") {d.confirm="discard";return;}
   s.draft=null;
+  if(typeof disposeSplit==="function") disposeSplit(d);
   (d.source||d.code).release();
   d.input?.release();
   d.probe?.release();
@@ -165,17 +182,28 @@ export function sendSelection(view,code,cx) {
 
 function compare(d) {
   const t=theme();
-  const old=d.conflict.text.replace(/\r\n/g,"\n").split("\n");
-  const mine=d.code.value().replace(/\r\n/g,"\n").split("\n");
-  let start=0,end=0;
-  while(start<old.length && old[start]===mine[start]) start++;
-  while(end<Math.min(old.length,mine.length)-start && old[old.length-1-end]===mine[mine.length-1-end]) end++;
-  const section=(title,lines,color)=>v_flex().gap(6)
+  const conflictText=d.conflict.text, snapshot=d.code.value();
+  let diff=d.compareCache;
+  if(!diff || diff.conflict!==conflictText || diff.snapshot!==snapshot) {
+    const old=conflictText.replace(/\r\n/g,"\n").split("\n");
+    const mine=snapshot.replace(/\r\n/g,"\n").split("\n");
+    let start=0,end=0;
+    while(start<old.length && old[start]===mine[start]) start++;
+    while(end<Math.min(old.length,mine.length)-start && old[old.length-1-end]===mine[mine.length-1-end]) end++;
+    diff=d.compareCache={
+      conflict:conflictText,
+      snapshot,
+      start,
+      oldText:old.slice(start,old.length-end).join("\n")||"（空）",
+      mineText:mine.slice(start,mine.length-end).join("\n")||"（空）",
+    };
+  }
+  const section=(title,body,color)=>v_flex().gap(6)
     .child(div().font_semibold().text_color(color).child(title))
-    .child(div().font_family(settings().font_family).child(lines.slice(start,lines.length-end).join("\n")||"（空）"));
+    .child(div().font_family(settings().font_family).child(body));
   return v_flex().id("compare").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(16)
-    .child(div().text_color(t.muted).child("从第 "+(start+1)+" 行起，省略相同的开头和结尾"))
-    .child(section("文件版本",old,t.blocked)).child(section("我的版本",mine,t.accent));
+    .child(div().text_color(t.muted).child("从第 "+(diff.start+1)+" 行起，省略相同的开头和结尾"))
+    .child(section("文件版本",diff.oldText,t.blocked)).child(section("我的版本",diff.mineText,t.accent));
 }
 
 export function editPanel(view) {
@@ -200,16 +228,18 @@ export function editPanel(view) {
         else if(overwrite) save(s,cx,true);
         else if(d.conflict?.text!=null) {
           const text=d.conflict.text;
+          if(mixedLines(text)) {d.confirm=null;warn("文件混用 CRLF 和 LF，无法重载");return;}
           d.code.set_value(text);setBase(d,text);checkDisk(s,cx);
         }
       })));
   } else if(d.conflict) {
     const available=d.conflict.text!=null;
+    const mixed=available && mixedLines(d.conflict.text);
     box.child(h_flex().h(38).flex_none().items_center().px(6)
       .child(div().flex_1().truncate().text_color(t.blocked).child(available?"文件已变更":"文件不可用，已保留草稿"))
       .when(available,x=>x
         .child(action("compare","",d.compare?"返回":"对比","比较磁盘与草稿",()=>d.compare=!d.compare))
-        .child(action("reload","","重载","使用文件最新内容",()=>d.confirm="reload"))
+        .when(!mixed,y=>y.child(action("reload","","重载","使用文件最新内容",()=>d.confirm="reload")))
         .child(action("overwrite","","覆盖","用草稿覆盖文件",()=>d.confirm="overwrite")))
       .when(!available,x=>x.child(action("retry","","重试","重新读取文件",cx=>checkDisk(s,cx)))));
   }

@@ -23,15 +23,16 @@ export function annotate(view,cx) {
   view.marking=true;
   cx.notify();
   cx.spawn(async cx=>{
+    const isLive=live(s);
     let file, crop=[];
     try {
-      if(live(s)) {
+      if(isLive) {
         view.capture=id;
         for(let i=0;i<50 && current();i++) {
           await cx.sleep(100);
           if((await exec("/usr/bin/test",["-s",temporary])).code===0) {file=temporary;break;}
         }
-        view.capture=null;
+        if(view.capture===id) view.capture=null;
       } else if(s.data?.file) {
         file=root+"/"+s.data.file;
       } else if(view.bodySize) {
@@ -55,10 +56,16 @@ export function annotate(view,cx) {
     } catch(error) {
       notify({title:"标注未发送",body:String(error).slice(0,150),level:"error"});
     } finally {
-      view.capture=null;
+      if(view.capture===id) view.capture=null;
       view.marking=false;
       if(!view.closed) cx.notify();
-      if(file===temporary || !file) await exec("/bin/rm",["-f",temporary]).catch(()=>{});
+      if(file===temporary || !file) {
+        await exec("/bin/rm",["-f",temporary]).catch(()=>{});
+        if(isLive && !file) cx.spawn(async cx=>{
+          await cx.sleep(1000);
+          await exec("/bin/rm",["-f",temporary]).catch(()=>{});
+        });
+      }
     }
   });
 }

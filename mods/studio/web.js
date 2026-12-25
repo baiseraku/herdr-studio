@@ -44,7 +44,7 @@ export function syncWeb(view,cx) {
       previous=await readTextFile(path);
       while(mounted()) {
         const json=JSON.stringify(slot(view,id));
-        if(json!==previous || Date.now()-lastWrite>2000) {
+        if(json!==previous || Date.now()-lastWrite>4000) {
           await writeTextFile(path,json,previous);
           previous=json;
           lastWrite=Date.now();

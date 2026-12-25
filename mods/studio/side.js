@@ -3,11 +3,11 @@ import { workspaceLabel, workspaceCards } from "./workspace_motion.js";
 import { todoTab } from "./todo_drop.js";
 import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
 import { frameTheme, sidebarColors, sidebarMetrics, sidebarGroupRow } from "./frame.js";
-import { inboxList, syncInbox } from "./inbox.js";
+import { inboxList, inboxSignature, syncInbox } from "./inbox.js";
 import { addWorkspace, launchWorkspace, orderedSpaces, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, checking, window as host } from "herdr";
+import { agents, theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, checking, window as host } from "herdr";
 import { action, icon, header, stateLabel } from "./ui.js";
 
 function menu(tab,target) {
@@ -100,7 +100,12 @@ function liveConversations() {
 
 // The status block stays mounted even while the sidebar is hidden.
 export function watchInbox(view,cx) {
-  if(!checking() && !view.closed) syncInbox(view,cx,liveConversations());
+  if(checking() || view.closed) return;
+  const all=panes(), core=terminals(), report=agents();
+  const sig=inboxSignature(all,core,report);
+  if(view.inboxRawSig===sig) return;
+  view.inboxRawSig=sig;
+  syncInbox(view,cx,conversationTree(visibleSpaces(spaces(),all),all,core).conversations,report);
 }
 
 function visit(item) {
@@ -220,8 +225,9 @@ export function brand() {
 }
 
 export function terminalHeader() {
-  const t=theme(), f=focused(), p=panes().find(x=>x.pane===f?.pane);
-  const space=visibleSpaces(spaces(),panes()).find(x=>x.active);
+  const t=theme(), f=focused(), all=panes(), p=all.find(x=>x.pane===f?.pane);
+  const raw=spaces().find(x=>x.active);
+  const space=raw && visibleSpaces([raw],all)[0];
   const tab=space?.tabs.find(x=>x.active);
   if(p?.mod==="studio-home" || space && !space.tabs.length) {
     return header()
@@ -243,6 +249,11 @@ export function sidebar(view,cx) {
   const pref=settings(),t=frameTheme(theme(),pref);
   const compact=(view.sideWidth||218)<210 || (typeof window!=="undefined" && window.viewport_size().width/(pref.zoom||1)<1020);
   const all=panes(), list=orderedSpaces([...pendingSpaces(),...visibleSpaces(spaces(),all)]);
+  const paneByTab=new Map(), paneRank=p=>p.focused?3:p.program?.agent?2:1;
+  for(const x of all) {
+    const prev=paneByTab.get(x.tab);
+    if(!prev || paneRank(x)>paneRank(prev)) paneByTab.set(x.tab,x);
+  }
   const colors=sidebarColors(pref.dark,t);
   const {tabs,running,conversations}=conversationTree(list,all,terminals());
   const sleep=sleepRows();
@@ -268,7 +279,7 @@ export function sidebar(view,cx) {
         if(!s.active) run("space.select",{id:s.id});
         cx.notify();
       })
-      .on_mouse_down("right",()=>{view.workspaceMenuSource=s.id;openWorkspaceMenu(s.id);})
+      .on_mouse_down("right",()=>{view.workspaceMenuSource={id:s.id,at:Date.now()};openWorkspaceMenu(s.id);})
       .child(frameAction(t,"fold"+s.id,folded?"expand":"collapse","",folded?"展开对话":"收起对话",
         cx=>{view.folded.set(s.id,!folded);if(view.todoPanel) cx?.notify(view.todoPanel);})
         .size(actionWidth).active(x=>x.bg(colors.selected).text_color(colors.ink)))
@@ -289,8 +300,7 @@ export function sidebar(view,cx) {
     }
     for(const tab of s.tabs) {
       card.height+=35;
-      const p=all.find(x=>x.tab===tab.id && x.focused)
-        || all.find(x=>x.tab===tab.id && x.program?.agent) || all.find(x=>x.tab===tab.id);
+      const p=paneByTab.get(tab.id);
       const active=s.active && tab.active, title=titleOf(p,tab);
       const row=sleep.get(p?.terminal);
       const detail=[title,p?.program?.name,row?.sleeping?"已休眠":stateLabel(tab.status)].filter(Boolean).join(" · ");
@@ -326,7 +336,11 @@ export function sidebar(view,cx) {
   return v_flex().size_full().text_size(13).text_color(t.foreground)
     .pl(sidebarMetrics.leftInset).id("studio-sidebar").on_size_change((size,cx)=>{
       const width=size.width/(pref.zoom||1)-sidebarMetrics.leftInset;
-      if(width!==view.sideWidth) {view.sideWidth=width;cx.notify();}
+      if(width!==view.sideWidth) {
+        view.sideWidth=width;
+        if(view.todoPanel) cx.notify(view.todoPanel);
+        cx.notify();
+      }
     })
     .when(running.length>0,x=>x.child(activityList(t,running,colors)))
     .child(inboxList(view,t,colors,conversations,liveConversations,visit))

@@ -1,4 +1,6 @@
 """Build first, then install only the versioned Studio layout, themes and helpers."""
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from hashlib import sha256
 import json
 import os
@@ -33,18 +35,62 @@ RETIRED = {
 }
 
 
-def build_tool(name, inputs, flags=()):
+@lru_cache(maxsize=1)
+def _swiftc_version():
+    return subprocess.check_output(['swiftc', '--version'], text=True, stderr=subprocess.STDOUT).strip()
+
+
+def _write_stamp(stamp, text):
+    temp = stamp.with_name(f'.{stamp.name}-{uuid4().hex}')
+    try:
+        temp.write_text(text)
+        os.replace(temp, stamp)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def build_tool(name, inputs, flags=('-O',)):
     target = BUILD/name
-    if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in inputs):
+    stamp = BUILD/f'.{name}.stamp'
+    h = sha256()
+    h.update(_swiftc_version().encode())
+    h.update(b'\0')
+    h.update('\0'.join(flags).encode())
+    for item in inputs:
+        path = Path(item)
+        h.update(b'\0')
+        h.update(path.name.encode())
+        h.update(b'\0')
+        h.update(sha256(path.read_bytes()).digest())
+    fingerprint = h.hexdigest()
+    if not target.is_file() or not stamp.is_file() or stamp.read_text() != fingerprint:
         cache = ROOT/'.cache/swift'
         cache.mkdir(parents=True, exist_ok=True)
         temp = BUILD/f'.{name}-{uuid4().hex}'
         try:
             subprocess.run(['swiftc', '-module-cache-path', cache, *flags, *inputs, '-o', temp], check=True)
             os.replace(temp, target)
+            _write_stamp(stamp, fingerprint)
         finally:
             temp.unlink(missing_ok=True)
     return target
+
+
+def logo_file(icon):
+    logo = BUILD/'herdr.png'
+    stamp = BUILD/'.herdr.png.stamp'
+    stat = icon.stat()
+    fingerprint = f'{stat.st_size}:{stat.st_mtime_ns}:{sha256(icon.read_bytes()).hexdigest()}'
+    if not logo.is_file() or not stamp.is_file() or stamp.read_text() != fingerprint:
+        temp_logo = BUILD/f'.herdr-{uuid4().hex}.png'
+        try:
+            subprocess.run(['/usr/bin/sips','-s','format','png','-Z','96',icon,'--out',temp_logo],
+                           check=True,stdout=subprocess.DEVNULL)
+            os.replace(temp_logo, logo)
+            _write_stamp(stamp, fingerprint)
+        finally:
+            temp_logo.unlink(missing_ok=True)
+    return logo
 
 
 def texture_files():
@@ -120,24 +166,25 @@ def install(home=HOME, icon=ICON):
             os.replace(temp_models, models)
         finally:
             temp_models.unlink(missing_ok=True)
-    tools = [
-        build_tool('annotate', [ROOT/'Annotate.swift', models, source/'PreviewAnnotationDrawing.swift',
-                                source/'PreviewAnnotationOverlay.swift']),
-        build_tool('lid', [ROOT/'Lid.swift']),
-        build_tool('save-as', [ROOT/'SaveAs.swift']),
-        build_tool('web', [ROOT/'Web.swift']),
-        build_tool('render', [ROOT/'Render.swift']),
+    _swiftc_version()
+    (ROOT/'.cache/swift').mkdir(parents=True, exist_ok=True)
+    tool_specs = [
+        ('annotate', [ROOT/'Annotate.swift', models, source/'PreviewAnnotationDrawing.swift',
+                      source/'PreviewAnnotationOverlay.swift']),
+        ('lid', [ROOT/'Lid.swift']),
+        ('save-as', [ROOT/'SaveAs.swift']),
+        ('web', [ROOT/'Web.swift']),
+        ('render', [ROOT/'Render.swift']),
     ]
-    logo = BUILD/'herdr.png'
-    temp_logo = BUILD/f'.herdr-{uuid4().hex}.png'
-    try:
-        subprocess.run(['/usr/bin/sips','-s','format','png','-Z','96',icon,'--out',temp_logo],
-                       check=True,stdout=subprocess.DEVNULL)
-        os.replace(temp_logo, logo)
-    finally:
-        temp_logo.unlink(missing_ok=True)
+    with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as pool:
+        tool_futures = [pool.submit(build_tool, name, inputs, ('-O',)) for name, inputs in tool_specs]
+        texture_future = pool.submit(texture_files)
+        logo_future = pool.submit(logo_file, icon)
+        tools = [future.result() for future in tool_futures]
+        textures = texture_future.result()
+        logo = logo_future.result()
     module = Path('mods/studio')
-    files.update(texture_files())
+    files.update(textures)
     # Both sets are offline assets. Include their original license notices.
     for folder in ('icons', 'formats'):
         icon_dir = module/folder
@@ -174,7 +221,7 @@ def deploy(home, files, tools=()):
                 'slides.py','table.py','transfer.py','transfer_io.py')}
     required.update(module/'runtime'/name for name in (
         '__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py',
-        'agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
+        'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():
         if not source.is_file():
@@ -198,7 +245,10 @@ def deploy(home, files, tools=()):
             raise ValueError(f'目标不是普通文件 {dest}')
         if not dest.resolve().is_relative_to(home.resolve()):
             raise ValueError(f'目标在安装目录外 {dest}')
-        if dest.exists() and dest.read_bytes()==src.read_bytes() and (src not in tools or os.access(dest,os.X_OK)):
+        if (dest.exists()
+                and (src not in tools or os.access(dest, os.X_OK))
+                and dest.stat().st_size == src.stat().st_size
+                and dest.read_bytes() == src.read_bytes()):
             continue
         changes[rel] = dest.exists()
     for name, digests in RETIRED.items():
@@ -212,7 +262,13 @@ def deploy(home, files, tools=()):
         return None
 
     backups_root = home/'backups'
+    if backups_root.is_symlink() or (backups_root.exists() and not backups_root.is_dir()):
+        raise ValueError(f'备份目录无效或为符号链接 {backups_root}')
+    if not backups_root.resolve().is_relative_to(home.resolve()):
+        raise ValueError(f'备份目录在安装目录外 {backups_root}')
     backups_root.mkdir(parents=True, exist_ok=True)
+    if backups_root.is_symlink():
+        raise ValueError(f'备份目录无效或为符号链接 {backups_root}')
     os.chmod(backups_root, 0o700)
     backup = backups_root/('studio-install-'+uuid4().hex)
     with tempfile.TemporaryDirectory(dir=home, prefix='.studio-') as temp:

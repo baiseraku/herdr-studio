@@ -6,6 +6,7 @@ import { action, icon } from "./ui.js";
 const inboxKey="studio.inbox";
 const deliveryId=item=>JSON.stringify([item.terminal,item.created]);
 const day=86400000;
+const clip=(text,max)=>text.length<=max?text:Array.from(text).slice(0,max).join("");
 
 function records() {
   const saved=shared(inboxKey);
@@ -51,7 +52,7 @@ function reconcile(items) {
     const at=since || now;
     const revision=(previous?.revision||0)+1;
     byId.set(key,{terminal,created,turn,since,at,revision,
-      title:item.title.slice(0,180),space:item.space.slice(0,100)});
+      title:clip(item.title,180),space:clip(item.space,100)});
     dirty=true;
   }
   // Never expire outstanding tasks. Drop old receipts only for absent agents.
@@ -65,8 +66,22 @@ function reconcile(items) {
   if(dirty) setShared(inboxKey,[...byId.values()].sort((a,b)=>b.at-a.at));
 }
 
-export function syncInbox(view,cx,conversations) {
-  const times=new Map(agents().map(a=>[a.address,a.since]));
+export function inboxSignature(all,core,report) {
+  let sig="";
+  for(const p of all) {
+    if(p.terminal) sig+=p.tab+"\0"+p.terminal+"\0"+p.pane+"\0"+(p.status||"")+"\0"+(p.title||"")+"\0"+(p.name||"")+"\n";
+  }
+  sig+="\x1f";
+  for(const k of core) {
+    if(k.state==="live") sig+=k.address+"\0"+(k.parent||"")+"\0"+(k.created_ms??"")+"\0"+(k.status||"")+"\0"+(k.turn??"")+"\0"+(k.reported?1:0)+"\0"+(k.report?.state||"")+"\0"+(k.report?.app||"")+"\0"+(k.name||"")+"\0"+(k.title||"")+"\n";
+  }
+  sig+="\x1f";
+  for(const a of report) sig+=a.address+"\0"+(a.since??"")+"\n";
+  return sig;
+}
+
+export function syncInbox(view,cx,conversations,report=agents()) {
+  const times=new Map(report.map(a=>[a.address,a.since]));
   const items=[...conversations.values()].map(item=>({...item,since:times.get(item.terminal)??null}));
   const key=JSON.stringify(items.map(i=>[i.terminal,i.created,i.status,i.turn,i.since]));
   if(view.inboxState===key) return;

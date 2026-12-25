@@ -30,11 +30,11 @@ export function sources(view) {
       .text_color(selection===i?t.foreground:enabled?t.muted:t.dim)
       .child(icon(glyph,15)).when(part>=88,x=>x.child(label)));
   // Capture the pointer on the track; the thumb can slide without loading files mid-drag.
-  const index=e=>Math.max(0,Math.min(2,Math.floor(3*e.local_position.x/e.bounds.width)));
+  const index=e=>e.bounds.width>0?Math.max(0,Math.min(2,Math.floor(3*e.local_position.x/e.bounds.width))):active;
   const track=h_flex().id("source-track").relative().h(32).flex_1().p(3).rounded(10).bg(t.chrome)
     .on_size_change((size,cx)=>{view.trackWidth=size.width/settings().zoom;cx.notify();})
     .on_mouse_down("left",(e,cx)=>{
-      if(!e.local_position || !e.bounds) return;
+      if(!e.local_position || !e.bounds || !(e.bounds.width>0)) return;
       const i=index(e);
       if(!items[i][4]) return;
       pair.slide={index:i};
@@ -43,7 +43,7 @@ export function sources(view) {
     .on_window_mouse_move((e,cx)=>{
       if(!pair.slide) return;
       if(e.pressed_button!=="left") {pair.slide=null;cx.notify();return;}
-      if(!e.local_position || !e.bounds) return;
+      if(!e.local_position || !e.bounds || !(e.bounds.width>0)) return;
       const i=index(e);
       if(i!==pair.slide.index && items[i][4]) {pair.slide.index=i;cx.notify();}
     })
@@ -53,7 +53,7 @@ export function sources(view) {
       pair.slide=null;
       if(view.pair===pair && items[i][4]) {
         pair.auto=false;
-        if(i===1 && !pair.remote) discover(view,pair,cx);
+        if(i===1 && !pair.remote) discover(view,pair,cx,true);
         else if(i!==active) view.showTab(items[i][0],cx);
       }
       cx.notify();

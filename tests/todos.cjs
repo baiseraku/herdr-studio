@@ -1,8 +1,8 @@
 const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=["frame","todo_motion","todo_drop","todos"].map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8"))
+const source=["frame","todo_store","todo_motion","todo_drop","todos"].map(f=>fs.readFileSync(`mods/studio/${f}.js`,"utf8"))
   .join("\n").replace(/^import .*$/gm,"").replaceAll("export ","");
 const nodes=new Map(),storage=new Map(),shared=new Map(),calls=[],messages=[],timers=[],jobs=[];
-let renders=0,reads=0,tab="a",busy=false,split=false,switchAway=false,created=12;
+let renders=0,reads=0,tab="a",busy=false,split=false,switchAway=false,created=12,failRead=false;
 function el() {
   const props={children:[]},w=new Proxy({props},{get:(obj,k)=>k==="props"?props:(...args)=>{
     if(k==="when") return args[0]?args[1](w):w;
@@ -42,7 +42,7 @@ const env={
     if(name==="terminal.paste") draft+=clip;
   },
   Textarea:{new:el},TextareaState:{new:()=>({set_value(s){this.s=s;},value(){return this.s;},focus(){},blur(){}})},
-  localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+  localStorage:{getItem:k=>{if(failRead) throw Error("io");return storage.get(k);},setItem:(k,v)=>storage.set(k,v)},
   notify:m=>messages.push(m.title),shared:k=>shared.get(k),setShared:(k,v)=>shared.set(k,v),
   spaces:()=>[{active:true,tabs:[{active:true,id:tab}]}],
   panes:()=>{reads++;return [pane,...(split?[{...pane,terminal:"t2",pane:"p2"}]:[]),
@@ -59,8 +59,14 @@ const env={
   }
 };
 const api=new Function(...Object.keys(env),source+"\nreturn {initTodos,todoHeader,todoTab,todoBudget,wrapPreviewText};")(...Object.values(env));
+const KEY="studio.todos.v1";
 let v={};
 const render=()=>{nodes.clear();v.todoPanel.render();};
+const reload=()=>{v={};api.initTodos(v,cx);render();};
+const putStore=val=>storage.set(KEY,typeof val==="string"?val:JSON.stringify(val));
+const getStore=()=>storage.get(KEY);
+const readStore=()=>JSON.parse(getStore());
+const count=fn=>v.todos.filter(fn).length;
 const get=id=>{assert(nodes.has(id),id);return nodes.get(id).props;};
 const click=id=>{get(id).on_click({},cx);render();};
 const event=(x,y)=>({position:{x,y},pressed_button:"left",bounds:{x:400,y:10,width:300,height:45}});
@@ -94,7 +100,7 @@ async function main() {
   assert.equal(bTall.wsFloor,Math.round(600*0.26));
   assert(bSmall.wsFloor>=116 && bSmall.maxBody>=96);
 
-  api.initTodos(v,cx);render();
+  reload();
   const title=get("todo-title");
   assert.deepEqual([get("todo-panel").px,title.h,title.px,title.gap,title.rounded],[5,35,6,4,7]);
   assert.equal(title.hover(el()).props.bg,"#dce4ef");
@@ -133,7 +139,7 @@ async function main() {
   await flush();
 
   // Every face shares a horizontal centreline. Only the right rims show.
-  v={};api.initTodos(v,cx);render();
+  reload();
   const [first,second,third]=v.todos,body="todo-body-"+first.id;
   const grip="todo-grip-"+first.id;
   const layer=(slot,card)=>get("todo-stack-"+slot+"-"+card.id);
@@ -257,7 +263,7 @@ async function main() {
   assert.equal(calls.length,0);
   // Expanded toss animates sideways then collapses slot height to 0.
   click("todo-delete-"+second.id);click("todo-remove");
-  assert.equal(v.todos.filter(c=>!c.sent).length,2);
+  assert.equal(count(c=>!c.sent),2);
   assert.equal(v.todos[0].deleted,true);
   assert.equal(v.todos[0].id,second.id);
   const expToss=v.todoToss.seq;
@@ -322,17 +328,17 @@ async function main() {
   split=true;down(grip);move(50,0);await up(480,300);
   assert.equal(v.todoChoice.list.length,2);click("todo-dismiss");split=false;
   assert.equal(calls.length,0);
-  const snapshot=storage.get("studio.todos.v1");
+  const snapshot=getStore();
   switchAway=true;down(grip);move(50,0);await up(480,300);
   assert.equal(draft,"existing ");assert.equal(clip,"previous");assert.equal(operations.length,0);
-  assert.equal(storage.get("studio.todos.v1"),snapshot);
+  assert.equal(getStore(),snapshot);
 
   const promoted=deck()[1].id;
   // Successful drop pastes without submit, restores clipboard, and archives to history.
   switchAway=false;down("todo-grip-"+first.id);move(0,-80);await up(90,150,true);
   assert.deepEqual(operations,[["pane.focus",{pane:"p1"}],["terminal.paste",undefined]]);
   assert.equal(draft,"existing "+longUrl);assert.equal(clip,"previous");
-  assert.equal(v.todos.filter(c=>!c.sent).length,1);
+  assert.equal(count(c=>!c.sent),1);
   const archived=v.todos.find(c=>c.id===first.id);
   assert(archived && typeof archived.sent==="number" && archived.to==="demo");
   assert(v.todoToss && v.todoToss.id===first.id);
@@ -343,13 +349,13 @@ async function main() {
   copyDuringPaste=true;
   down("todo-grip-"+third.id);move(60,0);await up(480,300);
   assert.equal(clip,"new copy");assert.equal(operations.length,3);
-  assert.equal(v.todos.filter(c=>!c.sent).length,0);
-  assert.equal(v.todos.filter(c=>c.sent).length,3);
+  assert.equal(count(c=>!c.sent),0);
+  assert.equal(count(c=>c.sent),3);
   click("todo-history");
   assert(nodes.has("todo-"+second.id) && nodes.has("todo-"+first.id));
   assert.equal(get("todo-list").children.length,3);
   assert("shadow_md" in get("todo-"+first.id));
-  assert.equal(v.todos.filter(c=>c.deleted).length,1);
+  assert.equal(count(c=>c.deleted),1);
   get("todo-body-"+first.id).on_hover(true,cx);
   await flush(350);
   assert(get("todo-preview-text-"+first.id).children[0].props.child.includes("已填入 demo"));
@@ -360,13 +366,13 @@ async function main() {
 
   // 7-day auto expiry on load and runtime; restore from history.
   const now=Date.now(),day=24*60*60*1000;
-  storage.set("studio.todos.v1",JSON.stringify([
+  putStore([
     {id:"old",text:"expired",sent:now-8*day,to:"demo"},
     {id:"recent",text:"keep me",sent:now-6*day,to:"demo"},
-  ]));
-  v={};api.initTodos(v,cx);render();
+  ]);
+  reload();
   assert.deepEqual(v.todos.map(c=>c.id),["recent"]);
-  assert.deepEqual(JSON.parse(storage.get("studio.todos.v1")).map(c=>c.id),["recent"]);
+  assert.deepEqual(readStore().map(c=>c.id),["recent"]);
   click("todo-history");
   assert(nodes.has("todo-recent"));
   // Runtime expiration prunes without needing restart.
@@ -376,13 +382,11 @@ async function main() {
   Date.now=()=>now+day;
   try {await flush(day);} finally {Date.now=realNow;}
   assert.equal(v.todos.length,0);
-  assert.deepEqual(JSON.parse(storage.get("studio.todos.v1")),[]);
+  assert.deepEqual(readStore(),[]);
 
   // Restore + delete confirmation alignment + last-card toss stage.
-  storage.set("studio.todos.v1",JSON.stringify([
-    {id:"r1",text:"back again",sent:now-day,to:"demo"},
-  ]));
-  v={};api.initTodos(v,cx);render();
+  putStore([{id:"r1",text:"back again",sent:now-day,to:"demo"}]);
+  reload();
   click("todo-history");
   click("todo-back-r1");
   assert.equal(v.todoHistory,false);
@@ -406,14 +410,45 @@ async function main() {
   assert.equal(get("todo-body-wrap").h,0);
   await flush(450);
   assert(!nodes.has("todo-deck") && !v.todoToss);
-  v={};api.initTodos(v,cx);render();
+  reload();
   click("todo-history");click("todo-back-r1");
   assert.deepEqual(v.todos,[{id:"r1",text:"back again"}]);
   click("todo-delete-r1");click("todo-remove");click("todo-history");
   click("todo-delete-r1");click("todo-remove");
-  assert.deepEqual(JSON.parse(storage.get("studio.todos.v1")),[]);
+  assert.deepEqual(readStore(),[]);
   await flush(450);
   assert(nodes.has("todo-history-empty"));
+
+  // Multi-window localStorage merge preserves another window's new card, and dropping onto banner succeeds.
+  putStore([{id:"a1",text:"winA"}]);
+  reload();
+  putStore([{id:"b1",text:"winB"},{id:"a1",text:"winA"}]);
+  click("todo-add");v.todoInput.set_value("winA2");click("todo-save");
+  assert.deepEqual(readStore().map(c=>c.id),[v.todos[0].id,"b1","a1"]);
+  down("todo-grip-"+v.todos[0].id);move(60,0);await up(480,25);
+  assert(v.todos.some(c=>c.text==="winA2" && c.sent));
+  await flush(450);
+
+  // Storage read failure must stop writes instead of overwriting latest storage.
+  const kept=JSON.stringify([{id:"k1",text:"latest"}]);
+  putStore(kept);reload();
+  click("todo-add");v.todoInput.set_value("unsaved");
+  failRead=true;click("todo-save");failRead=false;
+  assert.equal(getStore(),kept);assert(v.todoEdit);
+  putStore("{broken");click("todo-save");
+  assert.equal(getStore(),"{broken");
+  click("todo-cancel");
+
+  // Editing an existing card must not revive one archived or deleted in another window.
+  putStore([{id:"e1",text:"orig"}]);reload();
+  click("todo-body-e1");v.todoInput.set_value("stale edit");
+  const arch=JSON.stringify([{id:"e1",text:"orig",sent:Date.now(),to:"demo"}]);
+  putStore(arch);click("todo-save");
+  assert.equal(getStore(),arch);assert(!v.todoEdit);
+  putStore([{id:"e2",text:"orig2"}]);reload();
+  click("todo-body-e2");v.todoInput.set_value("revive");
+  putStore("[]");click("todo-save");
+  assert.equal(getStore(),"[]");assert(!v.todoEdit);
   console.log("Horizontal deck, staggered expansion, shadows, horizontal removal, wrapped preview, drop, history and 7-day expiry passed");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

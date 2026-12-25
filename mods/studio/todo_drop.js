@@ -64,7 +64,10 @@ export async function fillTodo(target,text,valid,cx) {
   }
   if(!valid() || !onTarget(target)) throw Error("请先打开目标对话，再拖入待办");
   const res=await hc(["--json","get",target.id]);
-  const k=res.code===0?JSON.parse(res.stdout):null;
+  let k=null;
+  if(res.code===0) {
+    try {k=JSON.parse(res.stdout);} catch {}
+  }
   if(!valid() || !onTarget(target) || verifyTodo(target) || !k || k.address!==target.id ||
     k.created_ms!==target.created || !k.reported || k.state!=="live" ||
     k.status?.app!==target.app || !available(k.status.state) ||
@@ -194,11 +197,12 @@ export function todoHit(e,tree,viewport,zoom) {
   if(!box || !main || main.hidden || !footer) return false;
   const bottom=viewport.height-(area.padding[0]+main.padding+footer.size.px)*zoom;
   const {x,y}=e.position;
-  return x>=box.x && x<box.x+box.width && y>=box.y+box.height && y<bottom;
+  return x>=box.x && x<box.x+box.width && y>=box.y && y<bottom;
 }
 
 export function todoHeader(view,normal,t) {
-  const g=shared(gestureKey);
+  const active=typeof host!=="function" || host()?.active!==false;
+  const g=active?shared(gestureKey):null;
   const dragging=g?.token && g.until>Date.now();
   const content=dragging?h_flex().size_full().px(12).items_center().gap(8).rounded(9)
     .bg(t.selected).text_color(t.accent).text_size(13).font_semibold()
@@ -206,6 +210,7 @@ export function todoHeader(view,normal,t) {
       g.split?"松开后选择要填入的分屏":"松开填入对话输入框，卡片移入历史待办")):normal;
   return div().id("todo-terminal-drop").size_full().child(content)
     .on_window_mouse_up("left",e=>{
+      if(typeof host==="function" && host()?.active===false) return;
       const current=shared(gestureKey);
       if(current?.token && current.until>Date.now() &&
         todoHit(e,layout(),window.viewport_size(),settings().zoom||1))

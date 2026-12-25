@@ -1,10 +1,32 @@
 import { pendingSpaces, removePending, startPending, workspaceFolder, workspaceTitle } from "./workspaces.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { prepareBranch } from "./agent_branch.js";
+import { abandonBranch, prepareBranch } from "./agent_branch.js";
 import { openOverlay, spaces, panes, knownAgents, run, closeOverlay, theme, notify } from "herdr";
 import { programIcon } from "./side.js";
 import { icon } from "./ui.js";
+
+const agentCache=new Map(), agentPending=new Map();
+const agentCacheTtl=30000;
+
+function fetchAgents(machine) {
+  const key=machine||"";
+  let task=agentPending.get(key);
+  if(!task) {
+    task=knownAgents({on:machine}).then(list=>{
+      const filtered=list.filter(a=>a.installed && a.run?.length);
+      agentCache.set(key,{at:Date.now(),agents:filtered});
+      return filtered;
+    },err=>{
+      agentCache.delete(key);
+      throw err;
+    }).finally(()=>{
+      if(agentPending.get(key)===task) agentPending.delete(key);
+    });
+    agentPending.set(key,task);
+  }
+  return task;
+}
 
 // The native new-menu resolves the active space at render time. A sidebar
 // popup can belong to a different machine, even while that space is folded.
@@ -24,11 +46,19 @@ export function initLaunch(view,options,cx) {
   if(!space) return;
   // Keep the path visible in the menu and the path used by tab.new identical.
   view.folder=workspaceFolder(space,panes());
+  const cached=agentCache.get(view.machine||"");
+  if(cached && Date.now()-cached.at<agentCacheTtl) {
+    view.agents=cached.agents;
+    view.loaded=true;
+  }
   cx.spawn(async cx=>{
     try {
-      const agents=await knownAgents({on:view.machine});
-      view.agents=agents.filter(a=>a.installed && a.run?.length);
-    } catch { view.failed=true; }
+      view.agents=await fetchAgents(view.machine);
+      view.failed=false;
+    } catch {
+      view.agents=[];
+      view.failed=true;
+    }
     view.loaded=true;
     if(!view.closed) cx.notify();
   });
@@ -53,7 +83,12 @@ function start(view,agent,cx) {
     try {
       const folder=await prepareBranch(view.selection,valid);
       if(valid()) launch(view,agent,folder);
-      else notify({title:"分支已准备好，原对话已变化，未启动新对话",level:"warning"});
+      else {
+        const fresh=!view.selection.row.current && !view.selection.row.occupied;
+        const cleaned=fresh && typeof abandonBranch==="function" &&
+          await abandonBranch(folder,view.selection.repo.on).catch(()=>false);
+        notify({title:cleaned?"原对话已变化，已取消新分支对话":"分支已准备好，原对话已变化，未启动新对话",level:"warning"});
+      }
     } catch(e) {
       view.error=e.message||"无法启动分支对话";
       if(view.closed) notify({title:view.error,level:"warning"});

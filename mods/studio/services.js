@@ -29,7 +29,11 @@ async function core(args) {
 const prefs=()=>appHome()+"/task-awake.json";
 async function taskPreference(change) {
   const raw=await readTextFile(prefs());
-  const config=JSON.parse(raw??"{}");
+  let config={};
+  try {
+    const parsed=JSON.parse((raw||"").trim()||"{}");
+    if(parsed && typeof parsed==="object" && !Array.isArray(parsed)) config=parsed;
+  } catch {}
   if(change!==undefined) {
     await writeTextFile(prefs(),JSON.stringify({...config,enabled:change})+"\n",raw);
     return change;
@@ -59,7 +63,8 @@ export async function applyService(kind,enabled) {
 }
 
 async function lid(action) {
-  const result=await exec(appHome()+"/mods/studio/lid",[action],{timeout:5000});
+  const timeout=action==="restore"?120000:5000;
+  const result=await exec(appHome()+"/mods/studio/lid",[action],{timeout});
   if(result.code!==0) throw Error("无法读取合盖模式");
   return JSON.parse(result.stdout);
 }
@@ -71,11 +76,14 @@ export function lidActive(data) {
 export function checkLid(view,cx) {
   if(view.checkingLid || view.busyControl || view.closed) return;
   view.checkingLid=true;
+  const serial=view.lidSerial=(view.lidSerial||0)+1;
   cx.spawn(async cx=>{
     try {
       const data=await lid("status");
-      if(!view.busyControl) view.lid=data;
-    } catch { view.lid=null; }
+      if(!view.closed && !view.busyControl && serial===view.lidSerial) view.lid=data;
+    } catch {
+      if(!view.closed && !view.busyControl && serial===view.lidSerial) view.lid=null;
+    }
     finally { view.checkingLid=false;if(!view.closed) cx.notify(); }
   });
 }
@@ -86,7 +94,10 @@ export function initControls(view,options,cx) {
   if(checking()) return;
   if(view.panel==="awake") {
     checkLid(view,cx);
-    view.lidControlTimer=cx.timer.every(1500,cx=>checkLid(view,cx));
+    view.lidControlTimer=cx.timer.every(1500,cx=>{
+      if(typeof host==="function" && host()?.visible===false) return;
+      checkLid(view,cx);
+    });
   }
   cx.spawn(async cx=>{
     try {
@@ -106,11 +117,15 @@ export function changeControl(view,kind,enabled,cx) {
   if(view.busyControl || checking()) return;
   view.busyControl=kind;
   view.warning=null;
+  const isLid=kind==="lid" || kind==="lid-restore";
+  const serial=isLid?(view.lidSerial=(view.lidSerial||0)+1):0;
   cx.notify();
   cx.spawn(async cx=>{
     try {
-      if(kind==="lid" || kind==="lid-restore") view.lid=await lid(kind==="lid-restore"?"restore":enabled?"start":"stop");
-      else {
+      if(isLid) {
+        const data=await lid(kind==="lid-restore"?"restore":enabled?"start":"stop");
+        if(!view.closed && serial===view.lidSerial) view.lid=data;
+      } else {
         await applyService(kind,enabled);
         if(kind==="task") view.taskEnabled=enabled;
       }

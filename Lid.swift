@@ -13,6 +13,20 @@ func powerAllowed(ac: Bool?, percent: Int?, thermal: ProcessInfo.ThermalState) -
     (ac == true || (percent ?? 0) > 20) && thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue
 }
 
+private final class RootDomain {
+    static let shared = RootDomain()
+    let service: io_service_t = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+
+    deinit {
+        if service != 0 { IOObjectRelease(service) }
+    }
+
+    func flag(_ name: String) -> Bool? {
+        guard service != 0 else { return nil }
+        return IORegistryEntryCreateCFProperty(service, name as CFString, nil, 0)?.takeRetainedValue() as? Bool
+    }
+}
+
 struct Machine: Encodable {
     let closed: Bool?
     let nativeAwake: Bool?
@@ -22,15 +36,10 @@ struct Machine: Encodable {
     let percent: Int?
 
     init() {
-        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        defer { if root != 0 { IOObjectRelease(root) } }
-        func flag(_ name: String) -> Bool? {
-            guard root != 0 else { return nil }
-            return IORegistryEntryCreateCFProperty(root, name as CFString, nil, 0)?.takeRetainedValue() as? Bool
-        }
-        closed = flag("AppleClamshellState")
-        nativeAwake = flag("AppleClamshellCausesSleep").map { !$0 }
-        disabled = flag("SleepDisabled")
+        let root = RootDomain.shared
+        closed = root.flag("AppleClamshellState")
+        nativeAwake = root.flag("AppleClamshellCausesSleep").map { !$0 }
+        disabled = root.flag("SleepDisabled")
         var screens = [CGDirectDisplayID](repeating: 0, count: 32)
         var count: UInt32 = 0
         let ok = CGGetActiveDisplayList(32, &screens, &count) == .success
@@ -63,7 +72,7 @@ func publish(_ message: String) throws {
 }
 
 func sessionLock() -> Int32 {
-    let fd = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+    let fd = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
     if fd == -1 { return -1 }
     if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
     let busy = errno == EWOULDBLOCK
@@ -132,10 +141,14 @@ func restore() throws {
     let fd = sessionLock()
     if fd == -2 { return }
     if fd >= 0 { close(fd) }
-    guard Machine().disabled == true else {
+    let disabled = Machine().disabled
+    if disabled == false {
         try? files.removeItem(at: owned)
         try? publish("")
         return
+    }
+    guard disabled == true else {
+        return try publish("无法确认系统睡眠设置，请重试")
     }
     var error: NSDictionary?
     guard NSAppleScript(source: restoreAuthorizationScript())?.executeAndReturnError(&error) != nil,
@@ -201,12 +214,12 @@ func monitor() throws {
     guard fd >= 0 else { return }
     defer { close(fd) }
     try? files.removeItem(at: stop)
+    try publish("pending")
     let before = Machine()
     guard before.safe, before.disabled == false else { return try publish("请检查电量、温度和系统睡眠设置") }
     guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first else {
         return try publish("未找到正在运行的 Herdr")
     }
-    try publish("pending")
     let wake = Wake()
     signal(SIGTERM, SIG_IGN)
     signal(SIGINT, SIG_IGN)
@@ -239,15 +252,6 @@ func monitor() throws {
     guard Machine().disabled == true else { return try publish("系统未确认开启，请重试") }
     try? Data().write(to: owned, options: .atomic)
     chmod(owned.path, 0o600)
-    defer {
-        for _ in 0..<30 {
-            if Machine().disabled == false { break }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if Machine().disabled == false {
-            try? files.removeItem(at: owned)
-        }
-    }
     try publish("active")
     while !host.isTerminated && !wake.stopped && !files.fileExists(atPath: stop.path) {
         let state = Machine()
@@ -286,10 +290,13 @@ do {
     case "start": try launch(); try report()
     case "stop":
         try Data().write(to: stop, options: .atomic)
-        for _ in 0..<30 {
+        for _ in 0..<60 {
             let fd = sessionLock()
             if fd >= 0 { close(fd) }
-            if fd != -2 && Machine().disabled != true { break }
+            if fd != -2 && Machine().disabled == false {
+                try? files.removeItem(at: owned)
+                break
+            }
             Thread.sleep(forTimeInterval: 0.05)
         }
         try report()

@@ -1,28 +1,15 @@
 import { div, View } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
-import { notify, settings, theme } from "herdr";
+import { settings, theme } from "herdr";
 import { action, icon } from "./ui.js";
 import { frameTheme, sidebarColors, sidebarMetrics, sidebarDivider, sidebarGroupRow } from "./frame.js";
 import { watchTodoDrag, fillTodo, grabTodo, flipTodo } from "./todo_drop.js";
 import { todoBudget, clearTodoPreview, bindTodoHover, todoPreview, triggerToss, deckHeight, todoDeck, listShadowInset, listTop, shadowSpace, bodyMargin, clipLeft, clipRight, todoTossRow, toggleTodoDeck, panelMotion } from "./todo_motion.js";
+import { historyTTL, todoWarn, isExpiredHistory, pruneExpired, historySubtitle, readStoredTodos, saveTodos, mergeEditTodo, mergeRemoveTodo, mergeRestoreTodo } from "./todo_store.js";
 
 const editorContext="StudioTodoEditor",saveAction="studio_todo_save";
-const todoStore="studio.todos.v1";
-const dayMs=24*60*60*1000;
-const historyTTL=7*dayMs;
-const todoWarn=title=>notify({title,level:"warning"});
 const summary=card=>card.text.replace(/\s+/g," ");
 const cardKey=()=>Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9);
-
-function pruneExpired(cards,now=Date.now()) {
-  return cards.filter(c=>!(c.sent && typeof c.sent==="number" && now-c.sent>=historyTTL));
-}
-
-function historySubtitle(card,now=Date.now()) {
-  const remain=Math.max(0,historyTTL-(now-card.sent));
-  const label=remain<dayMs?"不足1天":"剩"+Math.ceil(remain/dayMs)+"天";
-  return (card.deleted?"已删除":"已填入")+" · "+label;
-}
 
 // The retained panel can stay idle for days without another render.
 function scheduleExpiry(view,cx) {
@@ -32,31 +19,19 @@ function scheduleExpiry(view,cx) {
   if(!Number.isFinite(deadline)) return;
   view.todoExpiry=cx.timer.after(Math.max(1,deadline-Date.now()),cx=>{
     if(view.closed) return;
-    const cleaned=pruneExpired(view.todos);
+    const now=Date.now();
+    const cleaned=pruneExpired(view.todos,now);
     if(cleaned.length!==view.todos.length) {
-      if(!saveTodos(view,cleaned)) {
+      if(!saveTodos(view,base=>pruneExpired(base,now),now)) {
         view.todoExpiry=cx.timer.after(60000,cx=>{if(!view.closed) scheduleExpiry(view,cx);});
         return;
       }
-      if(view.todoDelete?.sent && !cleaned.includes(view.todoDelete)) view.todoDelete=null;
+      if(view.todoDelete) view.todoDelete=view.todos.find(c=>c.id===view.todoDelete.id && !!c.sent===!!view.todoDelete.sent)||null;
       clearTodoPreview(view);
       cx.notify(view.todoPanel);
     }
     scheduleExpiry(view,cx);
   });
-}
-
-function saveTodos(view,next) {
-  const cleaned=pruneExpired(next);
-  try {
-    localStorage.setItem(todoStore,JSON.stringify(cleaned));
-    view.todos=cleaned;
-    view.todoPruneAt=Date.now();
-    return true;
-  } catch {
-    todoWarn("保存失败，请检查本地存储");
-    return false;
-  }
 }
 
 export function initTodos(view,cx) {
@@ -70,19 +45,14 @@ export function initTodos(view,cx) {
       return watchTodoDrag(view,todoStack(view,t,sidebarColors(pref.dark,t)).id("todo-panel").text_color(t.foreground));
     }
   });
-  try {
-    const cards=JSON.parse(localStorage.getItem(todoStore)??"[]");
-    if(!Array.isArray(cards) || cards.some(c=>!c || typeof c.id!=="string" || typeof c.text!=="string"))
-      throw Error();
-    const cleaned=pruneExpired(cards);
-    view.todos=cleaned;
-    view.todoPruneAt=Date.now();
-    if(cleaned.length!==cards.length && !saveTodos(view,cleaned)) {view.todoError=true;return;}
-    scheduleExpiry(view,cx);
-  } catch {
-    view.todoError=true;
-    return;
-  }
+  const stored=readStoredTodos();
+  if(!stored.ok) {view.todoError=true;return;}
+  const cleaned=pruneExpired(stored.items);
+  view.todos=cleaned;
+  view.todoRaw=stored.raw;
+  view.todoPruneAt=Date.now();
+  if(cleaned.length!==stored.items.length && !saveTodos(view,base=>pruneExpired(base))) {view.todoError=true;return;}
+  scheduleExpiry(view,cx);
   // Textarea handles Return before a bubbling key-down can reach the card.
   // Scope the action to this editor, including GPUI's nested Input context.
   view.todoFocus=cx.focus_handle();
@@ -116,15 +86,26 @@ export function initTodos(view,cx) {
 
 function removeTodo(view,card,rows,index,cx,target=null) {
   if((view.todoBusy && !target) || !view.todos.includes(card)) return;
-  const next=view.todos.filter(c=>c!==card);
   // Retain the original storage format for earlier drag-to-chat records.
+  let archived=null;
   if(!card.sent) {
-    const archived={id:card.id,text:card.text,sent:Date.now()};
+    archived={id:card.id,text:card.text,sent:Date.now()};
     if(target) archived.to=target.name||target.id;
     else archived.deleted=true;
-    next.unshift(archived);
   }
-  if(!saveTodos(view,next)) return;
+  let stale=false;
+  const saved=saveTodos(view,base=>{
+    const merged=mergeRemoveTodo(base,card,archived);
+    stale=merged.stale;
+    return merged.cards;
+  });
+  if(stale) {
+    view.todoDelete=null;
+    todoWarn("该待办已在其他窗口更新、归档或删除");
+    scheduleExpiry(view,cx);
+    return;
+  }
+  if(!saved) return;
   scheduleExpiry(view,cx);
   view.todoDelete=null;
   if(!card.sent && !view.todoExpanded && rows.length>1) {
@@ -146,11 +127,12 @@ function editTodo(view,card,cx) {
   view.todoToss=null;
   view.todoDelete=null;
   view.todoEdit=card||{id:cardKey()};
+  view.todoEditBase=card?{id:card.id,text:card.text,sent:!!card.sent}:null;
   view.todoInput.set_value(card?.text||"");
   cx.timer.after(40,()=>{if(view.todoEdit && !view.closed) view.todoInput.focus();});
 }
 
-function finishTodo(view,save) {
+function finishTodo(view,save,cx=null) {
   const card=view.todoEdit;
   if(!card) return;
   if(save) {
@@ -158,12 +140,24 @@ function finishTodo(view,save) {
     if(!text) return todoWarn("请先写下待办内容");
     if(text.length>12000) return todoWarn("待办过长，请拆分成几张卡片");
     if(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/.test(text)) return todoWarn("请移除不可见的控制字符");
-    const next={id:card.id,text};
-    if(!saveTodos(view,card.text?view.todos.map(c=>c===card?next:c):[next,...view.todos])) return;
-    view.todoTop=next.id;
-    if(view.todoExpanded && !card.text) view.todoFirst=next.id;
+    const baseSnap=view.todoEditBase || (card.text?{id:card.id,text:card.text,sent:!!card.sent}:null);
+    let stale=false;
+    const saved=saveTodos(view,base=>{
+      const merged=mergeEditTodo(base,card,text,baseSnap);
+      stale=merged.stale;
+      return merged.cards;
+    });
+    if(stale) {
+      todoWarn("该待办已在其他窗口更新、归档或删除");
+      if(cx) scheduleExpiry(view,cx);
+    } else if(!saved) return;
+    else {
+      view.todoTop=card.id;
+      if(view.todoExpanded && !baseSnap) view.todoFirst=card.id;
+    }
   }
   view.todoEdit=null;
+  view.todoEditBase=null;
   view.todoInput.blur();
   view.todoInput.set_value("");
 }
@@ -174,19 +168,19 @@ function todoEditor(view,t,editorH=172) {
     .shadow_md().id("todo-editor").track_focus(view.todoFocus).key_context(editorContext)
     .on_action(saveAction,(_,cx)=>{
       cx.stop_propagation();
-      finishTodo(view,true);
+      finishTodo(view,true,cx);
       cx.notify();
     })
     .on_key_down((e,cx)=>{
       if(e.key!=="escape") return;
       cx.stop_propagation();
-      finishTodo(view,false);
+      finishTodo(view,false,cx);
       cx.notify();
     })
     .child(Textarea.new(view.todoInput).h(textH).w_full().text_size(13).text_color(t.foreground))
     .child(h_flex().items_center().justify_end().gap(3)
-      .child(action("todo-cancel",null,"取消","取消编辑",()=>finishTodo(view,false),false,t))
-      .child(action("todo-save",null,view.todoEdit.text?"保存":"添加","保存待办 · ⌘↵",()=>finishTodo(view,true),true,t)));
+      .child(action("todo-cancel",null,"取消","取消编辑",cx=>finishTodo(view,false,cx),false,t))
+      .child(action("todo-save",null,view.todoEdit.text?"保存":"添加","保存待办 · ⌘↵",cx=>finishTodo(view,true,cx),true,t)));
 }
 
 function todoCard(view,card,t,deck,layered=false) {
@@ -238,9 +232,21 @@ function todoCard(view,card,t,deck,layered=false) {
   }
   if(view.todoBusy) return row.child(div().w(24).flex_none());
   if(card.sent) row.child(action("todo-back-"+key,"back","","移回待办",cx=>{
-    if(!view.todos.includes(card) || Date.now()-card.sent>=historyTTL) return;
+    const now=Date.now();
+    if(!view.todos.includes(card) || isExpiredHistory(card,now)) return;
     clearTodoPreview(view);
-    if(saveTodos(view,[{id:key,text:card.text},...view.todos.filter(c=>c!==card)])) {
+    let stale=false;
+    const saved=saveTodos(view,base=>{
+      const merged=mergeRestoreTodo(base,card,now);
+      stale=merged.stale;
+      return merged.cards;
+    },now);
+    if(stale) {
+      todoWarn("该待办已在其他窗口更新或删除");
+      scheduleExpiry(view,cx);
+      view.todoDelete=null;
+      view.todoToss=null;
+    } else if(saved) {
       scheduleExpiry(view,cx);
       view.todoToss=null;
       view.todoTop=key;
@@ -279,7 +285,9 @@ export function todoStack(view,t,colors) {
   if(view.todos && (!view.todoPruneAt || now-view.todoPruneAt>=60000)) {
     view.todoPruneAt=now;
     const cleaned=pruneExpired(view.todos,now);
-    if(cleaned.length!==view.todos.length) saveTodos(view,cleaned);
+    if(cleaned.length!==view.todos.length && saveTodos(view,base=>pruneExpired(base,now),now)) {
+      if(view.todoDelete) view.todoDelete=view.todos.find(c=>c.id===view.todoDelete.id && !!c.sent===!!view.todoDelete.sent)||null;
+    }
   }
   // A pointer move never needs to walk the saved history. All edits replace
   // the array, so both filtered lists stay valid for the entire gesture.

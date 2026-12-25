@@ -1,8 +1,18 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 20:14:16 +08:00**
+最后更新 **2026-12-25 21:41:45 +08:00**
 
 ## 状态快照
+
+- **2026-12-25 21:41:45 +08:00** 分支 `fix/bug修复和优化` 已完成两轮独立只读审查（`review-fixes` / `t2z`，`GPT-6.3-Astra medium`）后的全部高/中风险问题修复与回归验证，尚未热装与提交。`t2z` 当前空闲（因 Ferret 账号「etway」剩余 9% 低额提醒，已暂停继续派发，待用户切号后按需三审）。接手运行 `bash tests/run.sh && herdr-app check mods/studio && herdr-app check mods/studio-home`。
+  - **独立审查修复加固**（新增 [mods/studio/todo_store.js](mods/studio/todo_store.js) 与 [tests/todos_sync.cjs](tests/todos_sync.cjs)）：
+    - 安全边界：`private_names.py` 仅豁免非叶子 `.github`、`.cache` 及精确匹配 `.{name}.studio-{32hex}` 的工作树目录（仍拦 `.config`/`.codex`/`.ssh` 及含敏感词段工作树名）；`transfer_io.py`/`commit_text.py` 恢复对 `root` 的 `O_NOFOLLOW`；`mirror.py` 缓存命中改写独立 `.seen` 标记不再触碰快照 `mtime`/`ctime`（避免失效 `slides.py`/`Render.swift` 缓存），`list`/`get`/`refresh` 免额外 `detect`。
+    - Git 与工作树：`git.js` 探测读取异常清除缓存并回退 `mirrorGit()`，`switchBranch()` 写前绕过负缓存强制复核，`dirty()` 合并为单次 `git status`；`agent_branch.py` 建树失败不再 `--force`/`rmtree`/全仓 `prune`，无论 `added` 真假均核验新建分支所有权与目标 OID 后再安全 `branch -d`，失败或 OID 变动时保留并明确报告。
+    - Runtime 引擎：`launcher_ops.py` 条件写盘与首次回滚统一校验 `generation` + `launcherPid` + 预期 `sessionId`，写盘失败保留 `_stop_pending` 退避重试；`launcher.py` 退出 `finally` 改为 `remove_owned_instance()` 按 `launcherPid` 条件删除；`stop_for_switch()` 先校验恢复参数再停进程；`history.py` `codex_safe_args()` 正确解析 `resume` 子命令后选项并对未知选项 fail-closed 返回 `None`；`dormancy.py` `tools_only` 严格按白名单拒绝附着式内联参数。
+    - Swift 与 UI：`Web.swift` 引入 `navigationGeneration`/`loadedGeneration` 代次，校验 `scrollTo` 无错才放行截图并在 `takeSnapshot` 完成回调复核代次防旧图覆盖；`Render.swift` 缓存键补入版本号 `v2`、`st_dev`/`st_ino`、纳秒 `mtime`/`ctime`；`Lid.swift` 的 `stop` 与 `restore` 均仅在明确 `disabled == false` 时删除 `owned`；`main.js` 仅同版本 `page` 翻页复用 `deck`；`scroll.js` 新增 `disposeSplit()` 释放前取消防抖回调；`todos.js` + `todo_store.js` 读失败停写、历史移回防复活已彻删卡片、编辑/删除按 `id`/`sent`/`text` 基准冲突停写。
+  - **全量验证**：全仓库所有代码文件均 `<= 20,000` B（`git diff --check` 通过）；`bash tests/run.sh`（263 symbols / 47 files、全部 32 项 `.cjs`、10 项 Python、Swift `test_lid.py` 与 `install_check.py`）100% 通过；`herdr-app check mods/studio` 与 `mods/studio-home` 通过；6 个 Swift 工具 `-O` 零警告。
+
+- **2026-12-25 20:54:08 +08:00** 分支 `fix/bug修复和优化` 首轮全仓库 Bug 修复与高/中高收益性能优化完成（新增 `mods/studio/runtime/launcher_ops.py` 并纳入 `install.py` 强依赖），全量测试通过后交由 `t2z` 独立审查并完成两轮收尾加固（见上条）。
 
 - **2026-12-25 20:14:16 +08:00** 本次仅推送 main 到 origin/main，含 4281465 之后到 2a739c9 的 4 个提交及本条记录。推送前远端为 4281465，差异检查通过。接手运行 `git status -sb` 核对同步状态。
 
@@ -33,58 +43,8 @@
 
 - **2026-12-25 17:26:56 +08:00** 分支「工作区排序」基于 4281465。已确认侧栏直接拼接待启动和原生列表，未提供排序。workspaces.js 在有 cwd 时将原生动态标题写入 workspaceRoots，当前分支对话的目录已映射回原仓库，但名称仍显示临时目录。计划单独保存标题来源和 Studio 侧栏顺序，保留原生自定义名与启动路径选择。接手运行 `node tests/workspaces.cjs`。
 
-- **2026-12-25 17:19:11 +08:00** 在临时仓库通过 `mods/studio/agent_branch.py` 的 `prepare` 实测创建并检出 `侧栏优化` 和 `功能/侧栏优化`，均通过。未在项目仓库创建测试分支。
+- **2026-12-25 12:12:00 至 17:19:11 +08:00**（已合并压缩的早期交付记录）：
+  - **16:44:42 至 17:19:11**：移除旧工作树入口后实现按分支隔离 Agent 新对话与同分支共享目录（`mods/studio/agent_branch.js`、`agent_branch.py`），校验 Git 元数据并每分钟回收已并入主分支且干净无占用的 Studio 工作目录，实测中文分支 `侧栏优化`、`功能/侧栏优化` 通过，合入 `main`（3402e9b → 4281465）并热装。日志：`log/branch-only-tests.log`、`log/agent-branch-tests.log`、`log/shared-branch-tests.log`。
+  - **12:12:00 至 15:24:11**：完成待办卡片改造与阴影/横滑/展开修复（`mods/studio/todos.js`、`todo_motion.js`、`todo_drop.js`、`layouts/studio.json`），支持右侧叠放、横向翻卡、逐张展开、侧边抛飞删除与 7 天历史归档自动清理，合入 `main`（2deab0e → 53c6d7c）并热装。验证：`node tests/todos.cjs`、日志 `log/todo-{stack,horizontal,flow,edge-full}-tests.log`、截图 `.cache/todo-stack/`。
 
-- **2026-12-25 17:10:58 +08:00** 在 `main` 核对本地 `tets`（3402e9b）无独有提交，工作目录干净且无占用。已移除该工作树并用 `git branch -d` 删除本地分支。未创建合并提交，未操作远端。运行 `git worktree list && git branch -avv` 可复核本地仅剩 `main`（4281465），与 `origin/main` 一致。
-
-- **2026-12-25 17:06:21 +08:00** 同分支共享目录随本次本地 main 提交交付，未推送。提交前复测模块导入、分支共享与回收、Shell 分支操作和对话启动均通过。接手运行 `node tests/agent_branches.cjs`。
-
-- **2026-12-25 17:05:31 +08:00** 本地 main（3402e9b）已允许多个 Agent 从同一分支启动新对话，已热装，未提交或推送。接手运行 `node tests/agent_branches.cjs`。
-  - 当前分支和已检出分支标记「共享目录」，共用文件、暂存区与未提交修改。启动前检查仓库身份、分支和提交。保留所有对话的占用记录，更新清理凭证。只有 Studio 创建的目录才参与合并后回收，仍需所有使用者退出且目录干净。
-  - 全部 tests/*.cjs 通过，见 log/shared-branch-tests.log。安装版用真实临时 Git 仓库与模拟 Herdr 接口复测通过。源码及安装版 herdr-app check 通过，状态 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-2a4f3b59fcc04c30a01d91a077959611。
-
-- **2026-12-25 16:54:27 +08:00** Agent 分支隔离与合并后自动回收随本次本地 main 提交交付，未推送。提交前已复测模块导入、分支对话、Shell 切换和启动菜单。接手运行 `node tests/agent_branches.cjs`。
-
-- **2026-12-25 16:53:13 +08:00** 本地 main（53c6d7c）已热装 Agent 分支隔离，未提交或推送。接手执行 `node tests/agent_branches.cjs`。此项取代上一条中 Agent 直接切换分支的行为。
-  - 工作区「＋ → 选择分支」或 Agent 底栏「仓库 ｜ 分支」选好分支与 Agent 后，通过 tab.new 或 space.new 以对应目录启动新对话。现有进程留在原目录。普通 Shell 保留原地切换。Ferret 镜像需到仓库所在机器上启动。
-  - mods/studio/agent_branch.js 管理对话与定时检查。agent_branch.py 在仓库所在机器创建目录，校验 Git 元数据与 Studio 登记，每分钟仅回收确实已并入主分支且无占用、无本地修改及未跟踪或忽略文件的目录。保留所有 Git 分支。操作见 README.md。
-  - `bash tests/run.sh` 通过，见 log/agent-branch-tests.log。最后修正异常视图及程序识别后，相关 8 组检查通过。安装版以模拟 Herdr API 和真实临时仓库复测通过，远程路径在本机模拟。源码与安装版 herdr-app check 通过，运行状态 errors 为空。9 个模块与本机安装一致，备份 ~/.config/herdr-app/backups/studio-install-31504857e41f40c790158d61d66afddf。
-
-- **2026-12-25 16:44:42 +08:00** 本地 main（53c6d7c）已移除 Studio 的工作树选择、创建和启动功能，已同步本机，未提交或推送。复测运行 `node tests/branch_menu.cjs`。
-  - Agent、终端直接在选中仓库切换或创建分支，同一目录的对话共用分支。每个对话仍单独记录仓库，旧路径不再生效。底栏和变更面板跟随真实检出，保留覆盖冲突和分支占用保护。没有修改用户的 Git 工作树。
-  - `bash tests/run.sh` 通过，见 log/branch-only-tests.log。源码和安装版 herdr-app check 均通过，运行状态 errors 为空。install.deploy 更新 9 个文件，按内容摘要移除 4 个旧版插件文件，备份 ~/.config/herdr-app/backups/studio-install-a3f70630ba51403bb5dc01a4c9bc651f。
-
-- **2026-12-25 15:24:11 +08:00** 本次 main 提交修复了待办左侧阴影和横滑裁剪，已在本机热装。接手运行 `node tests/todos.cjs`。
-  - Herdr 原生侧栏会裁掉工作区外边距。`layouts/studio.json` 将左侧 10px 移入侧栏，`side.js` 按内容区判断宽窄，`motion.js` 计入右侧固定留白。该机侧栏总宽 247px，内容保持 237px。右侧终端距窗口 12px。
-  - `todos.js` 统一在全宽容器测量，防止滚动列表重复扣除边距。`todo_motion.js` 与 `todo_drop.js` 让滑出的卡片连同阴影完全离开窗口，向右删除止于侧栏右边界。隔离实窗用示例卡片模拟左右拖动、展开和删除，见 .cache/todo-stack/custom/edges.png，旧版见 .cache/todo-stack/edge-before/edges.png。
-  - `bash tests/run.sh` 已在沙箱外通过（log/todo-edge-full.log）。源码和安装版 herdr-app check 均通过，运行状态 errors 为空。install.deploy 仅热更新 7 个文件，备份 ~/.config/herdr-app/backups/studio-install-df7cd2fb50e5496ea3466e0d458f6fa8。
-
-- **2026-12-25 14:40:53 +08:00** 待办卡片修复随本次 main 提交交付。操作说明见 [TODOS.md](TODOS.md)，复测运行 `node tests/todos.cjs`。完整测试见本机 log/todo-flow-tests.log，提交前导入、待办与侧栏测试再次通过。
-
-- **2026-12-25 14:30:22 +08:00** 本地 main（2deab0e）的待办动画与阴影修复已热装，未提交或推送。接手运行 `node tests/todos.cjs`。
-  - `mods/studio/todo_motion.js` 在卡堆背后预置下一张卡。横滑时右侧卡边先缩进，再从背后露出。展开与收起复用原有卡片和图层顺序，位置与尺寸连续变化，正文全程保留。`todos.js` 删除时让后卡沿用原位置标识。卡堆、展开列表和历史列表均在底部预留 16px，左右裁剪范围各向外扩 6px。
-  - 完整测试通过，见 log/todo-flow-tests.log。独立 Herdr 窗口示例数据的横滑和展开逐帧对照见 .cache/todo-stack/soft-shadow/proof.png，两张卡片测试见 .cache/todo-stack/pair-final/turns.png。两个脚本与安装版已比对一致，源码与安装版的 herdr-app check 均通过，运行状态 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-babfb30d628d404e83dacf69e7ea9d34。
-
-- **2026-12-25 14:15:36 +08:00** 本地 main（2deab0e）待办已改用右侧叠放、横向翻卡和逐张展开，已热装，未提交或推送。接手运行 `node tests/todos.cjs`。使用方式见 [TODOS.md](TODOS.md)。
-  - `mods/studio/todo_motion.js` 让后卡从右侧逐层露出，每层有阴影。点击标题后当前卡片先上移，后卡从右侧 20px 处依次滑入跟随。`todos.js` 按当前卡片轮转展开顺序，不改本地存储顺序。`todo_drop.js` 将收起状态的正文左右拖动用于翻卡，六点把手用于拖入对话，避免翻卡误填。滚轮、触控板横滑和标题箭头均可切换。
-  - 完整测试通过，见 log/todo-horizontal-tests.log。独立 Herdr 实窗用示例数据验证横滑、展开和侧滑删除，见 .cache/todo-stack/stagger/swipes.png 与 reverse.png。手势分流、短滑回弹、拖放填入经模拟验证，未向用户对话粘贴。三个脚本与安装版逐一比对一致，源码与安装版 herdr-app check 通过，运行时 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-742aa24040af494c9ee5e696ecce7307。
-
-- **2026-12-25 13:10:50 +08:00** 本地 main 的待办卡堆改为仅下方露出两张左右倾斜的后卡，每一层、编辑器和列表卡片均有阴影。已热装，未提交。接手运行 `node tests/todos.cjs`。
-  - `mods/studio/todo_motion.js` 使用 GPUI PathBuilder 旋转后卡轮廓并复用路径，翻页只从下方进出。`todos.js` 为展开列表与历史预留阴影空间。待办、侧栏、图标和导入测试均通过，独立 Herdr 窗口的正反翻页、删除和历史预览采样见 .cache/todo-stack/angled/sheet.png。
-  - 安装前后 herdr-app check 通过，两个脚本逐一比对一致，运行时 errors 为空。备份 ~/.config/herdr-app/backups/studio-install-ae23bc3c0ca74fd588e3f9f561e0825d。
-
-- **2026-12-25 12:36:15 +08:00** 本地 main（2deab0e）已修复待办动画、悬停预览和历史，已热装，未提交或推送。接手运行 `node tests/todos.cjs`，操作说明见 [TODOS.md](TODOS.md)。
-  - `mods/studio/todo_motion.js` 以连续位置保持卡片身份，滚动时上下交叠，删除或成功填入后水平滑出再收起空位。预览行高使用 18px，数值会被 GPUI 解释为倍数。短预览随内容收窄，长预览最多 7 行，可滚动。
-  - `todos.js` 在加号左侧提供历史入口，兼容旧的填入记录，手动删除也进入历史。从归档起计 7 天，启动和运行中均清理。旧版本已直接删除的内容无法回填。
-  - `bash tests/run.sh` 通过，见 log/todo-stack-tests.log。独立 Herdr 窗口使用示例数据触发预览、正反翻页、删除与到期清理，见 .cache/todo-stack/final/sheet.png。拖放填入使用模拟测试，未操作真实对话。源码与安装版 herdr-app check 通过，status 的 errors 为空。
-  - 通过 install.deploy 仅热更新 main.js、todo_drop.js、todo_motion.js、todos.js，已逐一比对。备份在 ~/.config/herdr-app/backups/studio-install-7490271916384f53a56b9fdb1e4f7f4b。
-
-- **2026-12-25 12:12:00 +08:00** 分支 `feat/todo-cards`（基于 `main` `f4a5092`，worktree `herdr-studio-todo-cards`）完成待办卡片改造，未安装、未合并、未推送：
-  1. 新增 `mods/studio/todo_motion.js`：真实堆叠卡片 + `spring` 景深上浮/下沉 + 翻页顶卡抽飞离场；`Popup` 限宽换行悬停预览（长 ASCII 串插入 `\u200b` 折行）；侧边抛飞 `ease-in` 删除动画与展开态 `47→0` 槽位收拢；`todoBudget()` 动态计算工作区与待办高度比例。
-  2. `mods/studio/side.js` 统计工作区自然高度并用 `sidebar-main` 监听可用高度通知 `todoPanel`。
-  3. `mods/studio/todos.js` 与 `todo_drop.js`：默认收起单卡堆叠，点标题上推展开全部（超出保底滚动）；编辑器增高（`rows: 6`、`textareaH >= 108`）并在展开态原地增高；拖入成功自动从待办移除、播抛飞动画并移入「历史待办」（失败/拦截保留原卡）；历史待办保留 7 天，启动与运行中自动彻底删除（副标题显示剩余天数）。
-  4. 更新 `tests/todos.cjs` 与 `TODOS.md`。
-
-- **2026-12-25 01:16:16 至 01:32:55 +08:00** 待办和工作区共用 frame.js 高亮，⌘ Enter 保存。主线 dfa470c → 787a7ed，拖放仅调用 terminal.paste 填入草稿，旧记录可移回待办。全测、实窗、热装通过，见 log/todo-{icons,hover,rows}.log、log/todos-draft.log 及 .cache/todo/。临时剪贴板仅恢复未被替换的纯文本，未改动真实草稿。
-
-- **2026-12-25 01:05:06 至 01:14:25 +08:00** fix/per-agent-branches 从 180c5f9 快进合并至 main 的 2709e7c 并热装。本机和原生远程 Agent 用独立工作树，Shell 和 Ferret 镜像原地切换。分支隔离、工作树恢复、未提交保护、全测及安装检查通过。证据在 herdr-studio-fix-per-agent-branches 下 log/agent-branches-final.log、log/main-2709e7c.log、log/install-main-2709e7c.log 及 .cache/main-2709e7c/。备份 ~/.config/herdr-app/backups/studio-install-7b0130ae36ce46c6bf0b90bd2b878b53。
+- **2026-12-25 01:05:06 至 01:32:55 +08:00** `fix/per-agent-branches` 合入 `main`（2709e7c）并热装；待办与工作区共用 `frame.js` 高亮、⌘Enter 保存与草稿粘贴（787a7ed）。日志：`log/agent-branches-final.log`、`log/todos-draft.log`。

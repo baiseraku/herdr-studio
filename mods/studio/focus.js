@@ -7,7 +7,8 @@ async function saveOption(view,key,current) {
   const path=appHome()+"/settings.json";
   const raw=await readTextFile(path);
   if(view.closed || shared("layout")!=="studio") return;
-  const config=JSON.parse(raw??"{}");
+  const text=(raw||"").trim();
+  const config=text?JSON.parse(text):{};
   const record=x=>x && typeof x==="object" && !Array.isArray(x);
   if(!record(config)) return;
   config.layouts??={};
@@ -55,32 +56,41 @@ export function syncTexture(view,cx) {
   });
 }
 
-export function selectCard(view,card,cx) {
-  if(!view.savingCard) view.card=layoutOptions().card_shadow;
-  if(view.card===card) return;
-  view.card=card;
-  if(view.savingCard) return;
-  view.savingCard=true;
+let savingCard=false, desiredCard=null, cardError=null, cardView=null;
+
+export function selectCard(view,card,cx,explicit=false) {
+  const current=layoutOptions().card_shadow;
+  if(explicit || cardError?.current!==current) cardError=null;
+  if(!explicit && cardError?.card===card) return;
+  if(!savingCard) desiredCard=current;
+  if(desiredCard===card) return;
+  desiredCard=card;
+  cardView=view;
+  if(savingCard) return;
+  savingCard=true;
   cx.spawn(async cx=>{
     try {
       let requested;
       do {
-        requested=view.card;
+        requested=desiredCard;
         for(let attempt=0;attempt<3;attempt++) {
-          if(view.closed) return;
+          if(cardView?.closed) return;
           try {
-            await saveOption(view,"card_shadow",()=>view.card);
+            await saveOption(cardView,"card_shadow",()=>desiredCard);
+            cardError=null;
             break;
           } catch(err) {
             if(attempt<2 && cx?.sleep) await cx.sleep(60);
             else throw err;
           }
         }
-      } while(!view.closed && requested!==view.card);
+      } while(cardView && !cardView.closed && requested!==desiredCard);
     } catch {
-      view.card=null; // An external settings edit wins. Retry on the next click.
+      cardError={card:desiredCard,current:layoutOptions().card_shadow};
+      desiredCard=null; // An external settings edit wins. Retry on the next explicit click or config change.
     } finally {
-      view.savingCard=false;
+      savingCard=false;
+      cardView=null;
     }
   });
 }
@@ -106,7 +116,7 @@ export function watchCard(view,bar,cx) {
     const bottom=window.viewport_size().height-(top+footer.size.px)*zoom;
     const {x,y}=e.position;
     if(y<top*zoom || y>=bottom || x<left*zoom+offset) return;
-    if(e.local_position.x>=-main.padding*zoom) selectCard(view,"terminal",cx);
-    else if(e.local_position.x<-(main.padding+gap)*zoom) selectCard(view,"preview",cx);
+    if(e.local_position.x>=-main.padding*zoom) selectCard(view,"terminal",cx,true);
+    else if(e.local_position.x<-(main.padding+gap)*zoom) selectCard(view,"preview",cx,true);
   });
 }

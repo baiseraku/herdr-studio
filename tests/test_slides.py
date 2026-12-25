@@ -91,6 +91,19 @@ class Slides(unittest.TestCase):
                     slides.preview(source, cache=cache)
                 self.assertEqual(len(list(cache.glob("*.pdf"))), 2)
                 self.assertFalse(any(item.is_dir() for item in cache.iterdir()))
+                # Orphaned tmp* dirs older than 1h are cleaned on next conversion.
+                stale_tmp = cache / "tmp_orphan_old"
+                stale_tmp.mkdir()
+                fresh_tmp = cache / "tmp_orphan_new"
+                fresh_tmp.mkdir()
+                old_time = 1000.0
+                import os
+                os.utime(stale_tmp, (old_time, old_time))
+                write_pdf = True
+                source.write_bytes(b"third")
+                slides.preview(source, cache=cache)
+                self.assertFalse(stale_tmp.exists())
+                self.assertTrue(fresh_tmp.exists())
 
 
 if __name__ == "__main__":

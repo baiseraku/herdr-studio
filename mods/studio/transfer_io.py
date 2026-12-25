@@ -93,6 +93,8 @@ def receive(args, data):
     try:
         publish(args["root"], args["relative"], (data,))
         return {"saved": True}
+    except TransferError as exc:
+        return {"error": str(exc)}
     except FileExistsError:
         return {"error": "同名文件已存在，未覆盖"}
     except OSError:

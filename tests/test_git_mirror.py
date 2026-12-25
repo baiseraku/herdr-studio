@@ -135,6 +135,7 @@ class MirrorGit(unittest.TestCase):
         info = self.read()
         self.assertFalse(info['repo']['dirty'])
         self.assertEqual(info['repo']['label'], 'main')
+        self.assertEqual(info['repo']['common'], str(self.repo / '.git'))
         self.assertIn('refs/heads/topic\t', info['repo']['refs'])
         nested = git_mirror.request(self.cache / 'project', dict(op='summary'))
         self.assertEqual(nested['repo']['cwd'], str(self.repo))

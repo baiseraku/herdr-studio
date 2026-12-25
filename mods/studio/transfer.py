@@ -4,22 +4,54 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ferret_bridge
 from transfer_io import chunks, digest, publish, TransferError
-from private_names import private_path
+from private_names import private_absolute_path, private_path
 
 FERRET_LIMIT = 100 * 1024 * 1024
 HC_LIMIT = 8 * 1024 * 1024 - 32
 ENDPOINT = Path(__file__).with_name("transfer_io.py")
+_STDLIB_RUN = subprocess.run
+
+
+def _run_native(argv, *, input, timeout):
+    if subprocess.run is not _STDLIB_RUN:
+        return subprocess.run(argv, input=input, capture_output=True, timeout=timeout)
+    proc = subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    except BaseException:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
 def upload_data(source, limit):
     actual = source.resolve(strict=True)
-    if private_path(source) or private_path(actual):
+    if private_absolute_path(source) or private_absolute_path(actual):
         raise TransferError("不上传敏感文件")
     return b"".join(chunks(source, limit))
 
@@ -36,8 +68,18 @@ def ferret(op, source, target, context):
     local_root = context["localRoot"]
     identifier = context["id"]
     binding_key = context.get("binding")
+    try:
+        info = ferret_bridge.call_json("detect", {"cwd": local_root}, timeout=8).get("mirror")
+    except ferret_bridge.BridgeError as exc:
+        raise TransferError(str(exc)) from exc
+    if not info or info.get("id") != identifier or info.get("binding") != binding_key:
+        raise TransferError("镜像绑定已变化，请重新打开工作区")
+    root = PurePosixPath(info["root"])
     if op == "download":
-        if private_path(source):
+        src = PurePosixPath(str(source))
+        if not src.is_absolute() or ".." in src.parts or root not in src.parents:
+            raise TransferError("超出镜像范围")
+        if private_path(src.relative_to(root)):
             raise TransferError("不下载敏感文件")
         try:
             _, data = ferret_bridge.call_fetch(
@@ -51,21 +93,15 @@ def ferret(op, source, target, context):
             raise TransferError(str(exc)) from exc
         publish(target.parent.resolve(strict=True), target.name, (data,))
         return
-    if private_path(target):
-        raise TransferError("不上传到敏感路径")
-    try:
-        info = ferret_bridge.call_json("detect", {"cwd": local_root}, timeout=8).get("mirror")
-    except ferret_bridge.BridgeError as exc:
-        raise TransferError(str(exc)) from exc
-    if not info or info.get("id") != identifier or info.get("binding") != binding_key:
-        raise TransferError("镜像绑定已变化，请重新打开工作区")
     if not info.get("writable"):
         raise TransferError("镜像不可写")
-    root = PurePosixPath(info["root"])
     dst = PurePosixPath(str(target))
     if not dst.is_absolute() or ".." in dst.parts or root not in dst.parents:
         raise TransferError("超出镜像范围")
-    rel = str(dst.relative_to(root))
+    rel_path = dst.relative_to(root)
+    if private_path(rel_path):
+        raise TransferError("不上传到敏感路径")
+    rel = str(rel_path)
     data = upload_data(source, FERRET_LIMIT)
     args = {"root": info["root"], "relative": rel, "digest": digest(data), "limit": FERRET_LIMIT}
     try:
@@ -94,16 +130,16 @@ def native(op, source, target, machine):
             "--on", machine, "--timeout", "120", "-i", "--", "python3", "-I", "-B",
             "-c", ENDPOINT.read_text(encoding="utf-8")]
     if op == "download":
-        if private_path(source):
+        if private_absolute_path(source):
             raise TransferError("不下载敏感文件")
         args = {"source": str(source), "limit": HC_LIMIT}
         data = b""
     else:
-        if private_path(target):
+        if private_absolute_path(target):
             raise TransferError("不上传到敏感路径")
         data = upload_data(source, HC_LIMIT)
         args = {"root": str(target.parent), "relative": target.name, "digest": digest(data), "limit": HC_LIMIT}
-    result = subprocess.run([*argv, json.dumps(args)], input=data, capture_output=True, timeout=145)
+    result = _run_native([*argv, json.dumps(args)], input=data, timeout=145)
     if result.returncode:
         raise TransferError("Herdr 传输失败，请检查连接、远端 Python 3、权限和文件大小（小于 8 MiB）")
     if op == "download":

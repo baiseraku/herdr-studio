@@ -86,28 +86,80 @@ export function observeBranches(view,cx) {
   });
 }
 
+export async function abandonBranch(folder,on) {
+  const entry=Object.values(entries()).find(e=>e.on===on && e.job.folder===folder);
+  if(!entry || owners(entry).length) return false;
+  const result=await call(entry.on,entry.job.root,{op:"abandon",job:entry.job},
+    ()=>current(entry) && ready(entry) && !owners(entry).length);
+  if(!result.gone || !current(entry)) return false;
+  const next={...entries()};
+  delete next[entry.job.id];
+  setShared(key,next);
+  setShared("studio.gitRefresh",Date.now());
+  return true;
+}
+
+const backoffDelay=fails=>fails<=1?60000:fails===2?120000:fails===3?300000:600000;
+
 // Only inactive, Studio-created directories are candidates. The host also
 // verifies ownership, locks, processes, merge ancestry and all local files.
 export function startCollection(view,cx) {
+  const backoff=new Map();
   view.branchTimer=cx.timer.every(60000,cx=>{
     if(view.closed || view.collecting) return;
-    const items=Object.values(entries()).filter(e=>ready(e) && free(e));
+    const now=Date.now(), refresh=shared("studio.gitRefresh")||0;
+    const all=entries();
+    for(const id of backoff.keys()) if(!all[id]) backoff.delete(id);
+    const items=Object.values(all).filter(e=>{
+      if(!ready(e) || !free(e)) return false;
+      const state=backoff.get(e.job.id);
+      if(!state || state.lease!==e.job.lease || state.refresh!==refresh) return true;
+      return now>=state.until;
+    });
     if(!items.length) return;
     view.collecting=true;
     cx.spawn(async()=>{
       try {
+        const groups=new Map();
         for(const e of items) {
-          if(view.closed) break;
-          try {
-            const result=await call(e.on,e.job.root,{op:"collect",job:e.job},
-              ()=>current(e) && ready(e) && free(e));
-            if(!result.gone || !current(e)) continue;
-            const next={...entries()};
-            delete next[e.job.id];
-            setShared(key,next);
-            setShared("studio.gitRefresh",Date.now());
-          } catch { /* Offline, busy or uncertain: keep the record and retry later. */ }
+          const host=e.on||"";
+          if(!groups.has(host)) groups.set(host,[]);
+          groups.get(host).push(e);
         }
+        const queue=[...groups.values()];
+        const worker=async()=>{
+          while(queue.length && !view.closed) {
+            const list=queue.shift();
+            for(const e of list) {
+              if(view.closed) break;
+              try {
+                const result=await call(e.on,e.job.root,{op:"collect",job:e.job},
+                  ()=>current(e) && ready(e) && free(e));
+                if(result.gone) {
+                  backoff.delete(e.job.id);
+                  if(!current(e)) continue;
+                  const next={...entries()};
+                  delete next[e.job.id];
+                  setShared(key,next);
+                  setShared("studio.gitRefresh",Date.now());
+                } else {
+                  const prev=backoff.get(e.job.id);
+                  const same=prev && prev.lease===e.job.lease && prev.head===result.head && prev.base===result.base;
+                  const fails=same?prev.fails+1:1;
+                  backoff.set(e.job.id,{lease:e.job.lease,head:result.head,base:result.base,
+                    fails,refresh:shared("studio.gitRefresh")||0,until:Date.now()+backoffDelay(fails)});
+                }
+              } catch {
+                /* Offline, busy or uncertain: keep the record and retry later. */
+                const prev=backoff.get(e.job.id);
+                const fails=prev && prev.lease===e.job.lease?prev.fails+1:1;
+                backoff.set(e.job.id,{lease:e.job.lease,head:prev?.head,base:prev?.base,
+                  fails,refresh:shared("studio.gitRefresh")||0,until:Date.now()+backoffDelay(fails)});
+              }
+            }
+          }
+        };
+        await Promise.all(Array.from({length:Math.min(4,queue.length)},worker));
       } finally {view.collecting=false;}
     });
   });

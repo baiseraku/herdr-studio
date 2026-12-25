@@ -31,4 +31,23 @@ for(const ratio of [0.05,0.5,1,1.8,20]) for(const [width,height] of [[250,610],[
   n++;
  }
 }
+// Zero/NaN ratio falls back safely, and unchanged size/edge drag skips redundant notify.
+let notifies=0;
+const ncx={notify(){notifies++;},stop_propagation(){}};
+for(const bad of [0,-2,NaN,Infinity,undefined]) {
+  const g=geometry({frame:{width:400,height:300},data:{file:'a',ratio:bad},zoom:1});
+  assert(Number.isFinite(g.w) && Number.isFinite(g.h) && Number.isFinite(g.left) && Number.isFinite(g.top));
+}
+const same={path:'img',data:{file:'a',ratio:1},zoom:1};
+picture(same);
+handlers.on_size_change({width:300,height:300},ncx);
+const afterFirst=notifies;
+handlers.on_size_change({width:300,height:300},ncx);
+assert.equal(notifies,afterFirst);
+picture(same);
+handlers.on_mouse_down({position:{x:0,y:0},click_count:1},ncx);
+handlers.on_window_mouse_move({position:{x:1e5,y:1e5},pressed_button:'left'},ncx);
+const atEdge=notifies;
+handlers.on_window_mouse_move({position:{x:2e5,y:2e5},pressed_button:'left'},ncx);
+assert.equal(notifies,atEdge);
 console.log(n,'drag bounds, reverse movement, release and reset cases passed');

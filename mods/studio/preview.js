@@ -12,6 +12,17 @@ export const presentation=/\.pptx?$/i;
 export const table=/\.(csv|tsv|xlsx)$/i;
 export const rich=/\.(md|markdown|html?)$/i;
 const alias={ts:"js",tsx:"js",jsx:"js",py:"python",rs:"rust",sh:"bash",toml:"yaml"};
+const htmlCache=new WeakMap();
+function cleanHtml(data) {
+  let clean=htmlCache.get(data);
+  if(clean===undefined) {
+    clean=data.text
+      .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,"")
+      .replace(/<(script|style|head)\b[^>]*>[\s\S]*$/gi,"");
+    htmlCache.set(data,clean);
+  }
+  return clean;
+}
 async function helper(program,args) {
   const result=await exec(program,args,{timeout:12000});
   if(result.code!==0) throw Error("无法渲染，请用系统预览");
@@ -62,7 +73,7 @@ export function display(d,width) {
   }
   if(!d.raw && rich.test(d.path)) {
     const html=/\.html?$/i.test(d.path);
-    const content=html ? TextView.html("html"+d.path,text.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi,""))
+    const content=html ? TextView.html("html"+d.path,cleanHtml(d.data))
       : TextView.markdown("md"+d.path,text);
     return div().id("rich"+d.path).flex_1().min_h(0).overflow_y_scrollbar()
       .track_scroll(d.scroll).px(width>440?25:16).py(20).child(content.selectable(true).text_size(15));
@@ -82,7 +93,9 @@ export function prepareEditor(d) {
 
 export function createEditor(d,value,readonly) {
   const t=theme();
-  const ext=d.path.split(".").pop().toLowerCase();
+  const name=nameOf(d.path);
+  const dot=name.lastIndexOf(".");
+  const ext=dot>0?name.slice(dot+1).toLowerCase():"";
   return EditorState.new({readonly,language:alias[ext]||ext,
     value,soft_wrap:/\.(md|markdown|txt)$/i.test(d.path),
     syntax:{keyword:t.ansi5,string:t.ansi2,comment:t.dim,function:t.ansi4,type:t.ansi3,number:t.ansi1,constant:t.ansi6}});

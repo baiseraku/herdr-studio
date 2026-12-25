@@ -38,6 +38,7 @@ export function initBranches(view,options,cx) {
 
 function load(view,cx,choice) {
   if(view.busy || !here(view)) return;
+  const req=view.loadRequest=(view.loadRequest||0)+1;
   view.busy="正在读取分支…";
   view.warning=null;
   view.info=null;
@@ -48,7 +49,7 @@ function load(view,cx,choice) {
   cx.spawn(async cx=>{
     try {
       const info=await locate(view.scope,choice,true,view.mirror?.binding);
-      if(!here(view)) return;
+      if(!here(view) || req!==view.loadRequest) return;
       if(view.scope.agent && info.mirror) throw Error("请在仓库所在机器上启动分支对话，或在 Shell 中切换镜像分支");
       view.mirror=info.mirror;
       view.info=info;
@@ -64,8 +65,16 @@ function load(view,cx,choice) {
           view.scope=gitScope();
         }
       }
+      const dirtyTask=info.repo.mirror?null:dirty(info.repo).catch(()=>null);
       view.rows=await branches(info.repo);
-      view.dirty=await dirty(info.repo).catch(()=>null);
+      if(!here(view) || req!==view.loadRequest) return;
+      if(info.repo.mirror) view.dirty=info.repo.dirty;
+      else dirtyTask.then(val=>{
+        if(!view.closed && here(view) && req===view.loadRequest && view.info?.repo===info.repo) {
+          view.dirty=val;
+          cx.notify();
+        }
+      });
     } catch(e) {view.warning=e.message;}
     finally {
       view.busy=null;
@@ -97,6 +106,7 @@ function change(view,row,cx) {
       valid:()=>view.flow===flow && here(view) && !closedNames(repo).has(localName(row)),
       back:cx=>{
         flow.closed=true;
+        flow.handle?.release?.();
         view.flow=null;
         view.handle.focus();
         cx.notify();
@@ -119,6 +129,18 @@ function change(view,row,cx) {
       view.warning=e.message;
       refreshGit();
       if(view.closed) notify({title:"分支切换失败",body:e.message,level:"warning"});
+      else if(here(view)) {
+        try {
+          const latest=await locate(view.scope,view.scope.choice,true,view.mirror?.binding);
+          if(here(view) && latest?.repo) {
+            view.mirror=latest.mirror;
+            view.info=latest;
+            view.displayed=latest.repo;
+            view.rows=await branches(latest.repo);
+            view.dirty=latest.repo.mirror?latest.repo.dirty:await dirty(latest.repo).catch(()=>null);
+          }
+        } catch {}
+      }
     } finally {
       view.busy=null;
       if(!view.closed) cx.notify();
@@ -169,7 +191,7 @@ function branchRows(view) {
   const repo=view.info.repo,hidden=closedNames(repo);
   if(view.showClosed) return closedRows(view,list,hidden,query);
   const rows=view.rows.filter(r=>!hidden.has(localName(r)) && matches(r.name,query));
-  if(query && !hidden.has(query) && !view.rows.some(r=>r.name===query && (!r.remote || hidden.has(localName(r))))) {
+  if(query && !hidden.has(query) && !view.rows.some(r=>r.name===query)) {
     list.child(gitRow({id:"git-create",glyph:"newBranch",title:(agent?"新建分支 ":"新建并切换到 ")+query,
       detail:"从当前 HEAD 创建",choose:cx=>change(view,{name:query,create:true},cx)}));
   }

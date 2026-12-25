@@ -2,7 +2,7 @@ import { states, releaseState } from "./sessions.js";
 import { request } from "./transport.js";
 import { exec, readTextFile, writeTextFile, layout, window as host } from "herdr";
 
-export function discover(view,pair,cx) {
+export function discover(view,pair,cx,activateRemote=false) {
   const s=pair.mine;
   s.localRoot=s.root;
   if(s.on || !s.root || s.discovering || pair.retired) return;
@@ -27,7 +27,7 @@ export function discover(view,pair,cx) {
       s.mirror=info;
       pair.remote={root:info.root,dir:info.dir,localRoot:s.localRoot,on:null,mirror:info,
         remote:true,recent:[],browse:true};
-      if(pair.auto && pair.active==="mine" && !s.tabs?.length && s.dir===s.localRoot) {
+      if(activateRemote || (pair.auto && pair.active==="mine" && !s.tabs?.length && s.dir===s.localRoot)) {
         if(view.pair===pair) view.showTab("remote",cx);
         else pair.active="remote";
       }
@@ -41,11 +41,17 @@ export function localFile(view,path,cx) {
   view.open(path,cx);
 }
 
+function sameList(a,b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]);
+}
+
 export async function listMirror(s,dir,serial) {
   s.listing=true;
   try {
     const result=await request("list",s,dir);
     if(serial!==s.listId) return;
+    const unchanged=sameList(s.entries,result.entries) && s.total===result.total && !s.listError;
+    s.pollIdle=unchanged?(s.pollIdle||0)+1:0;
     s.entries=result.entries;
     s.total=result.total;
     s.listError=null;
@@ -60,7 +66,11 @@ export async function mirrorFile(s,serial,mode) {
     if((mode==="render" || mode==="page") && s.snapshot && !s.error) return s.snapshot;
     const data=await request(mode==="refresh"?"refresh":"get",s,s.path);
     if(s.serial!==serial) return null;
-    if(mode==="poll" && s.snapshot===data.file && !s.error) return null;
+    if(mode==="poll" && s.snapshot===data.file && !s.error) {
+      s.pollIdle=(s.pollIdle||0)+1;
+      return null;
+    }
+    s.pollIdle=0;
     s.snapshot=data.file;
     return data.file;
   } catch(e) {
@@ -68,10 +78,19 @@ export async function mirrorFile(s,serial,mode) {
   }
 }
 
+function pollDelay(s) {
+  if(s.error || s.listError) return 20000;
+  if(s.draft) return 5000;
+  const idle=s.pollIdle||0;
+  if(s.browse) return idle>=4?30000:idle>=2?20000:10000;
+  return idle>=3?30000:idle>=1?15000:5000;
+}
+
 export function pollMirror(view,s,id,cx) {
+  s.pollIdle=0;
   cx.spawn(async cx=>{
     while(id===view.generation && !view.closed) {
-      await cx.sleep(s.error||s.listError?20000:s.browse?10000:5000);
+      await cx.sleep(pollDelay(s));
       if(view.closed || id!==view.generation || !s.remote) return;
       if(host()?.visible===false || layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) continue;
       if(s.browse) {

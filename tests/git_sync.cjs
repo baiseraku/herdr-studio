@@ -41,6 +41,8 @@ const sync=()=>api.syncMirrorGit(preview,cx);
   assert.equal(changes.length,2);
   visible=false;tick();await flush();
   assert.equal(reads,4);
+  branch="hidden-change";api.watchGit(view,cx);await flush();
+  assert.equal(reads,4,"hidden window must skip locate on watchGit");
   visible=true;branch="next";api.watchGit(view,cx);await flush();
   assert.equal(reads,5);
   preview.s.mirror={binding:"different"};sync();

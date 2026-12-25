@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 
@@ -39,14 +40,32 @@ def _run(op, payload, binary=b"", timeout=90):
     if path is None:
         raise BridgeError("未安装支持镜像接口的 Ferret", "unavailable")
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") + (b"\n" + binary if binary else b"")
+    proc = subprocess.Popen(
+        ["/usr/bin/python3", "-I", "-B", str(path), op],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
     try:
-        proc = subprocess.run(
-            ["/usr/bin/python3", "-I", "-B", str(path), op],
-            input=data, capture_output=True, timeout=timeout,
-        )
+        stdout, _ = proc.communicate(input=data, timeout=timeout)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
         raise BridgeError("远程操作超时，请检查连接后重试", "timeout") from None
-    return proc.returncode, proc.stdout
+    except BaseException:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        raise
+    return proc.returncode, stdout
 
 
 def call_json(op, payload, binary=b"", timeout=90):

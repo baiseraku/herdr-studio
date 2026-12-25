@@ -129,8 +129,9 @@ enum PreviewAnnotationDrawing {
         let x = max(rect.minX, min(origin.x, rect.maxX - width))
         let y = max(rect.minY, min(origin.y, rect.maxY - height))
         let background = CGRect(x: x, y: y, width: width, height: height)
+        let radius = max(0, min(margin, background.width / 2, background.height / 2))
         context.setFillColor(CGColor(gray: 0.06, alpha: 0.94))
-        context.addPath(CGPath(roundedRect: background, cornerWidth: margin, cornerHeight: margin, transform: nil))
+        context.addPath(CGPath(roundedRect: background, cornerWidth: radius, cornerHeight: radius, transform: nil))
         context.fillPath()
         paint(displayed, at: CGPoint(x: x + margin, y: y + ascent + margin / 2), to: context)
     }

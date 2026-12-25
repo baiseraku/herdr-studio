@@ -4,7 +4,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { action } from "./ui.js";
 import { localFile } from "./mirror.js";
 
-const base=path=>path.split("/").pop();
+const base=path=>path.replace(/\/+$/,"").split("/").pop();
 const directory=s=>s.browse?s.dir:s.path?.slice(0,s.path.lastIndexOf("/"))||"/";
 export const remoteFile=s=>!!(s.on || s.remote);
 export const writable=s=>!s.changes && (!s.remote || !!s.mirror?.writable);

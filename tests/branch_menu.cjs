@@ -187,6 +187,7 @@ function click(view,id,api) {
   git("branch","-m","topic","renamed");
   await click(outdated,"ref-refs/heads/topic",api);
   assert.match(outdated.warning,/已变化/);
+  assert(outdated.rows.some(r=>r.name==="renamed") && !outdated.rows.some(r=>r.name==="topic"),"failed switch refreshes rows");
   const hidden=await popup();
   await click(hidden,"close-refs/heads/renamed",api);
   assert.equal(git("branch","--show-current"),"feature/新");
@@ -223,6 +224,11 @@ function click(view,id,api) {
 
   git("remote","add","origin","https://example.invalid/repo");
   git("update-ref","refs/remotes/origin/fix/view","HEAD");
+  const remoteSearch=await popup();
+  input.set_value("origin/fix/view");
+  clicks.clear();
+  api.branchMenu(remoteSearch);
+  assert(!clicks.has("git-create"),"searching existing visible remote branch must not offer create");
   await select("remotes/origin/fix/view");
   await check("fix/view",repo);
   assert.equal(git("rev-parse","--abbrev-ref","@{u}"),"origin/fix/view");

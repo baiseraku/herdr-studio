@@ -68,6 +68,9 @@ class OscResumeUnitTests(unittest.TestCase):
             "/usr/bin/python3", "-I", "-B", entry, "codex",
             "--model", "gpt-5", "-c", 'model_reasoning_effort="high"', "resume", sid,
         ])
+        self.assertIsNone(osc_resume.resume_command(
+            "codex", entry, ["--unknown", "val", "--sandbox", "read-only"], sid, "/work",
+        ))
         cmd_agy = osc_resume.resume_command("agy", entry, ["--model", "m1"], sid, "/work")
         self.assertEqual(cmd_agy, ["/usr/bin/python3", "-I", "-B", entry, "agy", "--model", "m1", "--conversation", sid])
         self.assertIsNone(osc_resume.resume_command("agy", entry, ["--prompt", "task"], sid, "/work"))
@@ -76,7 +79,34 @@ class OscResumeUnitTests(unittest.TestCase):
         self.assertEqual(cmd_mcode, ["/usr/bin/python3", "-I", "-B", entry, "mcode", "--model", "mm", "--session", msid])
         self.assertIsNone(osc_resume.resume_command("mcode", entry, ["--bad", "x"], msid, "/work"))
         self.assertEqual(osc_resume.codex_initial_session(["--model", "x", "resume", sid]), sid)
+        self.assertEqual(osc_resume.codex_initial_session(["--profile", "resume", "resume", sid]), sid)
         self.assertIsNone(osc_resume.codex_initial_session(["--", "resume", sid]))
+
+    def test_emit_handles_short_write_and_eintr(self):
+        chunks = []
+        calls = {"n": 0}
+        def fake_write(fd, buf):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise InterruptedError()
+            part = bytes(buf[:4])
+            chunks.append(part)
+            return len(part)
+        with patch.object(osc_resume.os, "write", side_effect=fake_write):
+            self.assertTrue(osc_resume.emit("hello world!"))
+        self.assertEqual(b"".join(chunks), b"hello world!")
+
+    def test_helper_options_filters_empty_mcp_and_retries_value_error(self):
+        parsed = helper_options._options_from_labels("codex", {"studio.mcp": "m1, , ,m2"})
+        self.assertEqual(parsed["require_mcp"], ["m1", "m2"])
+        self.assertNotIn("require_mcp", helper_options._options_from_labels("codex", {"studio.mcp": " , "}))
+        row = {"address": "t1", "template": "codex", "labels": {"studio.model": "gpt-5"}}
+        with patch.object(store, "hc_get", side_effect=[ValueError("transient"), row]) as get:
+            self.assertEqual(
+                helper_options.recover_template_options("codex", "t1", retries=2, delay=0.0),
+                {"model": "gpt-5"},
+            )
+            self.assertEqual(get.call_count, 2)
 
     def test_enable_keep_retries_transient_errors(self):
         with patch.object(

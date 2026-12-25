@@ -37,7 +37,7 @@ dialog.nameFieldStringValue = CommandLine.arguments[1]
 dialog.isExtensionHidden = false
 dialog.canCreateDirectories = true
 dialog.level = .floating
-app.activate()
+app.activate(ignoringOtherApps: true)
 while dialog.runModal() == .OK, let url = dialog.url {
     if !Guard.exists(url.path) {
         let data = try JSONEncoder().encode(url.path)

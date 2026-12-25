@@ -1,11 +1,41 @@
-import { agents, appHome, exec, readTextFile, shared, window as host } from "herdr";
+import { agents, appHome, exec, layout, readTextFile, shared, window as host } from "herdr";
 import { gitScope } from "./branch_status.js";
 import { locate } from "./git.js";
 import { parsePatch } from "./diff.js";
 
 let program;
+async function runHistory(repo,query) {
+  // Local and native remote terminals run exactly the same read-only
+  // queries as the Ferret worker. Paths and hashes travel as JSON data.
+  const dir=appHome()+"/mods/studio/";
+  if(!program) {
+    const names=await readTextFile(dir+"private_names.py");
+    const hist=await readTextFile(dir+"git_history.py");
+    if(names==null || hist==null) throw Error("Studio Git 辅助脚本缺失，请重新安装");
+    program=names+"\n"+hist+"\nreview_main()";
+  }
+  const result=await exec(repo.on?"python3":"/usr/bin/python3",
+    ["-I","-B","-c",program,JSON.stringify(query)],{cwd:repo.cwd,on:repo.on,timeout:45000});
+  if(result.code!==0) throw Error("无法运行 Git 查询，请检查 Python 3 和 Git");
+  return JSON.parse(result.stdout);
+}
+
 async function readReview(scope,query,previous) {
   if(!scope) throw Error("当前工作区没有目录");
+  if(previous && !previous.mirror) {
+    let review;
+    try { review=await runHistory(previous,query); }
+    catch { review=null; }
+    if(review && review.error!=="无法读取 Git 仓库") {
+      if(review.error) throw Error(review.error);
+      if((review.gitDir && previous.gitDir && review.gitDir!==previous.gitDir) ||
+         (review.ref && previous.head && review.ref!==previous.head))
+        throw Error("仓库或分支已变化，请刷新");
+      if(previous.commit!==undefined && review.head!==previous.commit)
+        throw Error("提交已变化，请刷新");
+      return {repo:previous,review};
+    }
+  }
   const info=await locate(scope,scope.choice,false,previous?.mirror?.binding,query);
   const repo=info.repo;
   if(!repo) {
@@ -16,19 +46,7 @@ async function readReview(scope,query,previous) {
       repo.mirror?.binding!==previous.mirror?.binding || repo.head!==previous.head))
     throw Error("仓库或分支已变化，请刷新");
   if(!info.mirror) {
-    // Local and native remote terminals run exactly the same read-only
-    // queries as the Ferret worker. Paths and hashes travel as JSON data.
-    const dir=appHome()+"/mods/studio/";
-    if(!program) {
-      const names=await readTextFile(dir+"private_names.py");
-      const hist=await readTextFile(dir+"git_history.py");
-      if(names==null || hist==null) throw Error("Studio Git 辅助脚本缺失，请重新安装");
-      program=names+"\n"+hist+"\nreview_main()";
-    }
-    const result=await exec(repo.on?"python3":"/usr/bin/python3",
-      ["-I","-B","-c",program,JSON.stringify(query)],{cwd:repo.cwd,on:repo.on,timeout:45000});
-    if(result.code!==0) throw Error("无法运行 Git 查询，请检查 Python 3 和 Git");
-    info.review=JSON.parse(result.stdout);
+    info.review=await runHistory(repo,query);
     repo.commit=info.review.head;
   }
   if(info.review.error) throw Error(info.review.error);
@@ -133,6 +151,9 @@ export function openDiff(view,cx,file,sha) {
   });
 }
 
+const previewHidden=()=>typeof layout==="function" &&
+  !!layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden;
+
 // Only refresh the overview while it is visible. Never replace a patch
 // halfway through reading, or let a late response reopen a closed detail.
 export function watchReview(view,cx) {
@@ -153,16 +174,20 @@ export function watchReview(view,cx) {
     clear(s);
     s.info=null;
     s.fold={};
+    s.pendingRefresh=false;
   }
   Object.assign(s,{scope,key,signal,working,resume:false});
   if(resume && s.detail && !s.data) refreshReview(view,cx);
-  else if(refresh && !s.detail) {
-    if(s.busy==="commit") s.expanded=null;
-    refreshReview(view,cx);
+  else if((refresh || s.pendingRefresh) && !s.detail) {
+    if(!changed && s.busy==="commit") s.pendingRefresh=true;
+    else {
+      s.pendingRefresh=false;
+      refreshReview(view,cx);
+    }
   }
   if(!view.reviewTimer) view.reviewTimer=cx.timer.every(15000,cx=>{
     const current=view.s;
-    if(!view.closed && !(view.width<210) && current?.changes && current.scope && !current.detail && !current.busy &&
-       !current.error && host()?.visible!==false) refreshReview(view,cx);
+    if(!view.closed && !(view.width<210) && !previewHidden() && current?.changes && current.scope &&
+       !current.detail && !current.busy && !current.error && host()?.visible!==false) refreshReview(view,cx);
   });
 }

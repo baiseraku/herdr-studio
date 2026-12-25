@@ -1,5 +1,8 @@
 import AppKit
 import WebKit
+import ImageIO
+import UniformTypeIdentifiers
+import Darwin
 
 // A borderless companion, positioned relative to Herdr's visible content.
 struct Slot: Decodable {
@@ -29,8 +32,25 @@ final class Preview: NSObject, WKNavigationDelegate {
     var currentURL: URL?
     var scroll = NSPoint.zero
     var misses = 0
+    var fileMisses = 0
     var captured: String?
     var activateToken: NSObjectProtocol?
+    var pendingLoad = false
+    var activeNavigation: WKNavigation?
+    var navigationGeneration: UInt64 = 0
+    var activeGeneration: UInt64 = 0
+    var loadedGeneration: UInt64 = 0
+    var terminateReloads = 0
+    private struct StateStat: Equatable {
+        let ino: UInt64
+        let size: Int64
+        let sec: Int
+        let nsec: Int
+    }
+    private var lastStat: StateStat?
+    private var lastBytes: Data?
+    private var cachedSlot: Slot?
+    private var locateSkip = 0
 
     init(state: URL, token: String) {
         self.state = state
@@ -85,59 +105,139 @@ final class Preview: NSObject, WKNavigationDelegate {
         return matches.count == 1 ? matches.first : nil
     }
 
+    private func recordMiss() {
+        panel.orderOut(nil)
+        misses += 1
+        if misses > 3 { exit(0) }
+    }
+
     func tick() {
-        guard let bytes = try? Data(contentsOf: state),
-              let slot = try? JSONDecoder().decode(Slot.self, from: bytes), slot.id == token,
-              let modified = try? state.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-              modified.timeIntervalSinceNow > -6 else {
-            panel.orderOut(nil)
-            misses += 1
-            if misses > 3 { exit(0) }
+        var st = stat()
+        guard stat(state.path, &st) == 0 else {
+            recordMiss()
+            return
+        }
+        let modified = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+        guard Date().timeIntervalSince1970 - modified < 6 else {
+            recordMiss()
+            return
+        }
+        let curStat = StateStat(ino: st.st_ino, size: st.st_size,
+                                sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec)
+        var stateChanged = false
+        if curStat != lastStat || cachedSlot == nil {
+            guard let bytes = try? Data(contentsOf: state) else {
+                recordMiss()
+                return
+            }
+            lastStat = curStat
+            if bytes != lastBytes || cachedSlot == nil {
+                guard let decoded = try? JSONDecoder().decode(Slot.self, from: bytes),
+                      decoded.id == token else {
+                    lastStat = nil
+                    cachedSlot = nil
+                    lastBytes = nil
+                    recordMiss()
+                    return
+                }
+                lastBytes = bytes
+                cachedSlot = decoded
+                stateChanged = true
+            }
+        }
+        guard let slot = cachedSlot else {
+            recordMiss()
             return
         }
         misses = 0
-        guard slot.visible, let (number, rect) = locate(slot) else {
+        guard slot.visible else {
             if panel.isVisible { panel.orderOut(nil) }
+            locateSkip = 0
             return
         }
-        if panel.frame != rect { panel.setFrame(rect, display: true) }
-        if !panel.isVisible || hostID != number {
-            panel.order(.above, relativeTo: number)
-            hostID = number
+        if stateChanged || !panel.isVisible || hostID == nil || locateSkip >= 4 {
+            locateSkip = 0
+            guard let (number, rect) = locate(slot) else {
+                if panel.isVisible { panel.orderOut(nil) }
+                return
+            }
+            if panel.frame != rect { panel.setFrame(rect, display: true) }
+            if !panel.isVisible || hostID != number {
+                panel.order(.above, relativeTo: number)
+                hostID = number
+            }
+        } else {
+            locateSkip += 1
         }
         if let id = slot.capture, id != captured, !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }),
-           last?.path == slot.path, last?.revision == slot.revision, !web.isLoading {
+           loadedGeneration == navigationGeneration, navigationGeneration > 0,
+           !pendingLoad, !web.isLoading,
+           last?.path == slot.path, last?.revision == slot.revision {
             captured = id
+            let snapGen = navigationGeneration
+            let snapPath = slot.path
+            let snapRevision = slot.revision
             let output = state.deletingLastPathComponent().appendingPathComponent("mark-\(id).png")
             let stateURL = state
-            web.takeSnapshot(with: nil) { image, _ in
-                guard let currentBytes = try? Data(contentsOf: stateURL),
-                      let current = try? JSONDecoder().decode(Slot.self, from: currentBytes),
-                      current.capture == id,
-                      let data = image?.tiffRepresentation,
-                      let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
-                else { return }
-                try? png.write(to: output, options: .atomic)
+            web.takeSnapshot(with: nil) { [weak self] image, _ in
+                guard let self,
+                      self.navigationGeneration == snapGen,
+                      self.loadedGeneration == snapGen,
+                      self.last?.path == snapPath,
+                      self.last?.revision == snapRevision,
+                      let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let currentBytes = try? Data(contentsOf: stateURL),
+                          let current = try? JSONDecoder().decode(Slot.self, from: currentBytes),
+                          current.capture == id,
+                          current.path == snapPath,
+                          current.revision == snapRevision else { return }
+                    let temp = output.deletingLastPathComponent()
+                        .appendingPathComponent(".mark-\(id)-\(UUID().uuidString).png")
+                    guard let dest = CGImageDestinationCreateWithURL(
+                        temp as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+                    CGImageDestinationAddImage(dest, cgImage, nil)
+                    guard CGImageDestinationFinalize(dest),
+                          rename(temp.path, output.path) == 0 else {
+                        try? FileManager.default.removeItem(at: temp)
+                        return
+                    }
+                }
             }
         }
         if last?.path != slot.path || last?.revision != slot.revision {
+            let url = URL(fileURLWithPath: slot.path).resolvingSymlinksInPath().standardizedFileURL
+            guard ["html", "htm"].contains(url.pathExtension.lowercased()) else { exit(2) }
+            let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            guard regular else {
+                fileMisses += 1
+                if fileMisses > 5 { exit(2) }
+                return
+            }
+            fileMisses = 0
             let same = last?.path == slot.path
             last = slot
-            let url = URL(fileURLWithPath: slot.path).resolvingSymlinksInPath().standardizedFileURL
-            let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            guard regular, ["html","htm"].contains(url.pathExtension.lowercased()) else { exit(2) }
             let dir = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
             allowedDir = dir
             currentURL = url
+            pendingLoad = true
+            activeNavigation = nil
+            navigationGeneration &+= 1
+            let gen = navigationGeneration
+            activeGeneration = gen
+            terminateReloads = 0
             let load = { [weak self] in
-                guard let self, self.last?.path == slot.path, self.last?.revision == slot.revision else { return }
-                self.web.loadFileURL(url, allowingReadAccessTo: dir)
+                guard let self, self.activeGeneration == gen,
+                      self.last?.path == slot.path, self.last?.revision == slot.revision else { return }
+                self.activeNavigation = self.web.loadFileURL(url, allowingReadAccessTo: dir)
             }
             scroll = .zero
             if same {
                 web.evaluateJavaScript("[scrollX,scrollY]") { [weak self] result, _ in
-                    if let xy = result as? [CGFloat], xy.count == 2 {
-                        self?.scroll = NSPoint(x: xy[0], y: xy[1])
+                    guard let self, self.activeGeneration == gen,
+                          self.last?.path == slot.path, self.last?.revision == slot.revision else { return }
+                    if let xy = result as? [CGFloat], xy.count == 2, xy[0].isFinite, xy[1].isFinite {
+                        self.scroll = NSPoint(x: xy[0], y: xy[1])
                     }
                     load()
                 }
@@ -146,10 +246,21 @@ final class Preview: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let navigation, let active = activeNavigation, navigation === active else { return }
+        activeNavigation = nil
+        pendingLoad = false
+        terminateReloads = 0
+        let gen = activeGeneration
         let target = scroll
         scroll = .zero
         if target != .zero {
-            webView.evaluateJavaScript("window.scrollTo(\(target.x),\(target.y))")
+            webView.evaluateJavaScript("window.scrollTo(\(target.x),\(target.y)); true") { [weak self] _, error in
+                guard let self, error == nil, self.activeGeneration == gen,
+                      self.navigationGeneration == gen else { return }
+                self.loadedGeneration = gen
+            }
+        } else {
+            loadedGeneration = gen
         }
         if CommandLine.arguments.contains("--verify") {
             webView.evaluateJavaScript("[document.title, getComputedStyle(document.body).backgroundColor, document.querySelector('canvas')?.width || 0].join('|')") { value, _ in
@@ -159,6 +270,38 @@ final class Preview: NSObject, WKNavigationDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let navigation, let active = activeNavigation, navigation === active else { return }
+        activeNavigation = nil
+        pendingLoad = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard let navigation, let active = activeNavigation, navigation === active else { return }
+        activeNavigation = nil
+        pendingLoad = false
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        activeNavigation = nil
+        navigationGeneration &+= 1
+        activeGeneration = navigationGeneration
+        guard let url = currentURL, let dir = allowedDir, terminateReloads < 3 else {
+            pendingLoad = false
+            return
+        }
+        terminateReloads += 1
+        pendingLoad = true
+        activeNavigation = webView.loadFileURL(url, allowingReadAccessTo: dir)
+    }
+
+    private func isAllowedFile(_ url: URL) -> Bool {
+        guard url.isFileURL, let dir = allowedDir else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = dir.path.hasSuffix("/") ? dir.path : dir.path + "/"
+        return resolved == currentURL || resolved.path == dir.path || resolved.path.hasPrefix(prefix)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, action.targetFrame != nil else {
@@ -166,17 +309,16 @@ final class Preview: NSObject, WKNavigationDelegate {
             return
         }
         if action.targetFrame?.isMainFrame == true {
-            guard url.isFileURL, let dir = allowedDir else {
-                decisionHandler(.cancel)
-                return
-            }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-            let prefix = dir.path.hasSuffix("/") ? dir.path : dir.path + "/"
-            let inside = resolved == currentURL || resolved.path == dir.path || resolved.path.hasPrefix(prefix)
             let isHTML = ["html", "htm"].contains(resolved.pathExtension.lowercased())
-            decisionHandler(inside && isHTML ? .allow : .cancel)
+            decisionHandler(isAllowedFile(url) && isHTML ? .allow : .cancel)
         } else {
-            decisionHandler(["file","about","data","blob"].contains(url.scheme?.lowercased() ?? "") ? .allow : .cancel)
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "file" {
+                decisionHandler(isAllowedFile(url) ? .allow : .cancel)
+            } else {
+                decisionHandler(["about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+            }
         }
     }
 }

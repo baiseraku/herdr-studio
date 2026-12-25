@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./ui.js";
+import { disposeSplit } from "./scroll.js";
 
 // Each source keeps its directory browser for the life of the session.
 // Documents are separate objects so pending reads/saves never change targets.
@@ -23,6 +24,7 @@ export function releaseState(state) {
   const d=state.draft;
   if(d) {
     state.draft=null;
+    if(typeof disposeSplit==="function") disposeSplit(d);
     (d.source||d.code).release();
     d.input?.release();
     d.probe?.release();
@@ -37,6 +39,10 @@ export function retire(pair) {
 }
 
 export function prune(view) {
+  if(view.key!==undefined && view.sessions.get(view.key)===view.pair) {
+    view.sessions.delete(view.key);
+    view.sessions.set(view.key,view.pair);
+  }
   for(const [key,pair] of view.sessions) {
     if(view.sessions.size<=24) break;
     if(pair===view.pair || [pair.mine,pair.remote].some(source=>

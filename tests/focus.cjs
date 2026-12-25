@@ -54,5 +54,22 @@ async function check(name,count){
   preview.hidden=false;render();
   fail=true;press(400);await check("terminal",6);
   fail=false;press(400);await check("preview",7);
+  // Auto-triggered write failure trips circuit breaker instead of retrying on every render.
+  let attempts=0;
+  const origWrite=mocks.writeTextFile;
+  mocks.writeTextFile=async(p,t,e)=>{attempts++;return origWrite(p,t,e);};
+  const watch2=new Function(...Object.keys(mocks),src+";return watchCard")(...Object.values(mocks));
+  const v2={};
+  fail=true;preview.hidden=true;
+  watch2(v2,bar,cx);await Promise.all(tasks.splice(0));
+  const firstAttempts=attempts;
+  assert.equal(firstAttempts,1);
+  watch2(v2,bar,cx);await Promise.all(tasks.splice(0));
+  assert.equal(attempts,firstAttempts);
+  // Empty settings.json does not throw JSON.parse error.
+  fail=false;preview.hidden=false;raw="   ";
+  const watch3=new Function(...Object.keys(mocks),src+";return watchCard")(...Object.values({...mocks,layoutOptions:()=>({card_shadow:"terminal"})}));
+  watch3({},bar,cx);press(400);await Promise.all(tasks.splice(0));
+  assert.equal(JSON.parse(raw).layouts.studio.card_shadow,"preview");
   console.log("Native card shadows, zoom, hidden panels, fast clicks and settings conflicts passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

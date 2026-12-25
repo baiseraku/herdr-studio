@@ -2,9 +2,52 @@ import { div } from "gpui-kit";
 import { TextareaState, Textarea, TextView, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 
+export function disposeSplit(d) {
+  if(!d) return;
+  d.disposed=true;
+  d.previewToken=(d.previewToken||0)+1;
+  d.probeToken=(d.probeToken||0)+1;
+  d.previewTimer?.cancel?.();
+  d.previewTimer=null;
+  d.probeTimer?.cancel?.();
+  d.probeTimer=null;
+}
+
+function scheduleSplitSync(d,cx) {
+  if(d.disposed) return;
+  const token=d.previewToken=(d.previewToken||0)+1;
+  d.previewTimer?.cancel?.();
+  d.previewTimer=null;
+  const run=cx=>{
+    d.previewTimer=null;
+    if(d.disposed || !d.split || d.previewToken!==token || d.code!==d.input) return;
+    d.previewText=d.code.value();
+    revealCursor(d);
+    cx.notify();
+  };
+  if(cx.timer?.after) d.previewTimer=cx.timer.after(100,run);
+  else cx.spawn(async cx=>{await cx.sleep(100);run(cx);});
+}
+
+function scheduleCursor(d,cx) {
+  if(d.disposed) return;
+  const token=d.probeToken=(d.probeToken||0)+1;
+  d.probeTimer?.cancel?.();
+  d.probeTimer=null;
+  const run=cx=>{
+    d.probeTimer=null;
+    if(d.disposed || !d.split || d.probeToken!==token) return;
+    revealCursor(d);
+    cx.notify();
+  };
+  if(cx.timer?.after) d.probeTimer=cx.timer.after(80,run);
+  else cx.spawn(async cx=>{await cx.sleep(80);run(cx);});
+}
+
 // EditorState does not expose its scroll offset. In split mode the source grows
 // with the document and both clipped panes use the same normalized position.
 export function toggleSplit(d,cx) {
+  if(d.disposed) return;
   const previous=d.code;
   const selection=previous.selected_range();
   if(!d.split) {
@@ -15,20 +58,37 @@ export function toggleSplit(d,cx) {
       d.input=TextareaState.new({value:previous.value()});
       d.input.set_auto_grow(1,400000);
       d.input.on("change",(_,cx)=>{
-        if(d.code!==d.input) return;
+        if(d.disposed || d.code!==d.input || d.syncing) return;
         d.dirty=d.code.value()!==d.baseline;
         d.confirm=null;
-        revealCursor(d);
+        scheduleSplitSync(d,cx);
         cx.notify();
       });
     }
     d.code=d.input;
   } else d.code=d.source;
-  if(d.code.value()!==previous.value()) d.code.set_value(previous.value());
+  d.syncing=true;
+  try {
+    if(d.code.value()!==previous.value()) d.code.set_value(previous.value());
+  } finally {
+    d.syncing=false;
+  }
   d.code.set_selected_range(selection);
   d.split=!d.split;
   d.compare=false;
-  if(d.split) revealCursor(d);
+  if(d.split) {
+    d.previewText=d.code.value();
+    revealCursor(d);
+  } else {
+    d.previewToken=(d.previewToken||0)+1;
+    d.probeToken=(d.probeToken||0)+1;
+    d.previewTimer?.cancel?.();
+    d.previewTimer=null;
+    d.probeTimer?.cancel?.();
+    d.probeTimer=null;
+    d.probe?.set_value("");
+    d.previewText=undefined;
+  }
   d.progress??=0;
   d.code.focus();
   cx.notify();
@@ -36,6 +96,7 @@ export function toggleSplit(d,cx) {
 
 // Measure the actual wrapped prefix with the same native control and font.
 function revealCursor(d) {
+  if(d.disposed || !d.code || !d.probe) return;
   const code=d.code, end=code.selected_range().end;
   d.probe.set_value(code.value().slice(0,end)+"\u200b");
   d.measure=(d.measure||0)+1;
@@ -76,19 +137,18 @@ function pane(d,key,child) {
 }
 
 export function splitView(d,path) {
-  const text=d.code.value();
+  const text=d.previewText??d.code.value();
   const generation=d.measure;
   const field=state=>Textarea.new(state).font_family(settings().font_family).text_size(13).w_full();
   return v_flex().id("split-markdown").relative().flex_1().min_h(0).overflow_hidden()
     .on_key_up((e,cx)=>{
-      if(["up","down","left","right","home","end","pageup","pagedown"].includes(e.key)) {
-        revealCursor(d);
-        cx.notify();
+      if(!d.disposed && ["up","down","left","right","home","end","pageup","pagedown"].includes(e.key)) {
+        scheduleCursor(d,cx);
       }
     })
-    .child(div().id("prefix-"+generation).absolute().left(12).right(12).bottom_full().opacity(0)
+    .child(div().id("split-prefix").absolute().left(12).right(12).bottom_full().opacity(0)
       .on_size_change((size,cx)=>{
-        if(!d.split || d.measure!==generation || d.cancelMeasure===generation) return;
+        if(d.disposed || !d.split || d.measure!==generation || d.cancelMeasure===generation) return;
         const length=extent(d,"sourcePane");
         if(!d.sourcePaneView || !length) return;
         const y=size.height/(settings().zoom||1);

@@ -33,6 +33,7 @@ import { prepareEditor, previewText, read, display, rich, presentation } from ".
 
 const ignore=/(^|\/)(\.|node_modules\/|dist\/|build\/|target\/|log\/|vendor\/|__pycache__\/)|(?:secret|credential|token|password|auth)\w*\.json$/i;
 const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
+const sameBox=(a,b)=>a?.width===b.width && a?.height===b.height && a?.top===b.top;
 
 
 export default class Studio extends View {
@@ -115,7 +116,8 @@ export default class Studio extends View {
       if(this.filter.value()!==(pair[pair.active].query||"")) {
         cx.spawn(async cx=>{
           await cx.sleep(1);
-          if(pair===this.pair) this.filter.set_value(pair[pair.active].query||"");
+          if(this.closed || pair!==this.pair) return;
+          this.filter.set_value(pair[pair.active].query||"");
         });
       }
       prune(this);
@@ -134,11 +136,16 @@ export default class Studio extends View {
     const link=shared("studio.open");
     if(link && (!link.tab || link.tab===f?.tab) && (!link.terminal || link.terminal===f?.terminal)) {
       if(link.mirror && this.pair.mine.discovering) return;
+      if(link.mirror && this.pair.mine.mirror==null && !this.pair.mine.on && this.pair.mine.root && this.pair.mine.linkDiscover!==link.at) {
+        this.pair.mine.linkDiscover=link.at;
+        discover(this,this.pair,cx);
+        if(this.pair.mine.discovering) return;
+      }
       setShared("studio.open",null);
       const session=this.pair.mine;
       if(Date.now()-link.at<30000) cx.spawn(async cx=>{
         await cx.sleep(1);
-        if(session!==this.pair.mine) return;
+        if(this.closed || session!==this.pair.mine) return;
         if(!link.mirror) localFile(this,link.path,cx);
         else if(link.mirror===session.mirror?.id) {
           if(this.pair.active!=="remote") this.showTab("remote",cx);
@@ -186,13 +193,13 @@ export default class Studio extends View {
       s.revision=Date.now();
       s.updated=new Date().toTimeString().slice(0,8);
       s.error=null;
-      cx.notify();
+      if(mode!=="select") cx.notify();
       return;
     }
     cx.spawn(async cx=>{
       try {
         const path=s.remote?await mirrorFile(s,serial,mode):s.path;
-        if(!path || serial!==s.serial) return;
+        if(this.closed || !path || serial!==s.serial) return;
         if(s.remote) s.error=null;
         if(live(s)) {
           s.data=null;
@@ -202,8 +209,10 @@ export default class Studio extends View {
           return;
         }
         const page=s.page;
-        const data=await read(path,s.on,page,s.raw,s.diff,mode==="page" && !s.error?s.data?.deck:null);
-        if(serial!==s.serial) return;
+        const deck=mode==="page" && !s.error && s.data?.deckSource===path?s.data.deck:null;
+        const data=await read(path,s.on,page,s.raw,s.diff,deck);
+        if(this.closed || serial!==s.serial) return;
+        if(data.deck) data.deckSource=path;
         if(s.diff && s.editor && data.notice) {s.editor.release();s.editor=null;}
         if(s.editor && data.text!==undefined && (s.data?.text!==data.text || !!s.data?.cut!==!!data.cut))
           s.editor.set_value(previewText(data));
@@ -214,9 +223,9 @@ export default class Studio extends View {
         s.error=null;
         s.updated=new Date().toTimeString().slice(0,8);
       } catch(e) {
-        if(serial===s.serial) s.error=String(e).slice(0,120);
+        if(serial===s.serial) {const msg=String(e);s.error=msg.length<=120?msg:Array.from(msg).slice(0,120).join("");}
       } finally {
-        if(serial===s.serial) {s.loading=false;cx.notify();}
+        if(serial===s.serial) {s.loading=false;if(!this.closed) cx.notify();}
       }
     });
   }
@@ -234,28 +243,28 @@ export default class Studio extends View {
     if(s.remote) return pollMirror(this,s,id,cx);
     cx.spawn(async cx=>{
       let pending;
-      while(id===this.generation) {
+      while(id===this.generation && !this.closed) {
         let paths=[];
         if(!s.on && root!==home() && root!=="/") {
           try {
             this.pending=pending||watchFolder(root);
             paths=await this.pending;
-            if(id!==this.generation) return;
+            if(id!==this.generation || this.closed) return;
             // Arm the next watch before rendering so rapid saves are queued.
             this.pending=pending=watchFolder(root);
             pending.catch(()=>{});
             if(s.diff && paths.some(p=>/\/\.git\/(HEAD|index|packed-refs|refs\/.*)$/.test(p))) paths=[];
             if(paths.length && paths.every(p=>p!==root && p!==s.path && ignore.test(p.slice(root.length+1)))) continue;
-          } catch { pending=null; await cx.sleep(4000); }
+          } catch { pending=null; if(id!==this.generation || this.closed) return; await cx.sleep(4000); }
         } else {
           await cx.sleep(4000);
-          if(id!==this.generation) return;
+          if(id!==this.generation || this.closed) return;
           if(this.width<210 || host()?.visible===false ||
               layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) continue;
         }
-        if(id!==this.generation) return;
+        if(id!==this.generation || this.closed) return;
         await cx.sleep(180);
-        if(id!==this.generation) return;
+        if(id!==this.generation || this.closed) return;
         if(s.browse && (!paths.length || paths.some(p=>p===root || parent(p)===s.dir))) this.list(cx);
         // A native remote deck is transferred in full on open or explicit refresh.
         if(s.on && !s.browse && presentation.test(s.path)) continue;
@@ -272,20 +281,26 @@ export default class Studio extends View {
     if(this.s) this.s.drag=null;
     this.closed=true;
     if(this.move) stopMotion(this);
+    if(this.todoDrag?.token && shared("studio.todoGesture")?.token===this.todoDrag.token)
+      setShared("studio.todoGesture",null);
+    this.todoDrag=null;
     this.sleepTimer?.cancel();
     this.gitTimer?.cancel();
     this.branchTimer?.cancel();
     this.lidControlTimer?.cancel();
     this.lidWatchTimer?.cancel();
     this.todoExpiry?.cancel();
+    this.todoHoverTimer?.cancel?.();
     this.workspaceScroll?.release();
     this.todoPanel?.release();
     this.todoInput?.release();
     this.todoFocus?.release();
+    this.editFocus?.release();
+    this.handle?.release();
     this.filter?.release();
     this.search?.release();
     this.titleInput?.release();
-    if(this.flow) this.flow.closed=true;
+    if(this.flow) {this.flow.closed=true;this.flow.handle?.release();}
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
     this.sessions.clear();
@@ -295,7 +310,9 @@ export default class Studio extends View {
   webBody(s) {
     return div().id("web-slot").flex_1().min_h(0).overflow_hidden()
       .on_size_change((size,cx)=>{
-        this.webSize={width:size.width,height:size.height,top:46+tabHeight};
+        const next={width:size.width,height:size.height,top:46+tabHeight};
+        if(sameBox(this.webSize,next)) return;
+        this.webSize=next;
         cx.notify();
       })
       .child(div().p(16).text_color(theme().muted).child("正在载入网页…"));
@@ -310,16 +327,21 @@ export default class Studio extends View {
       return todoHeader(this,watchCard(this,terminalHeader().id("studio-terminal-header"),cx),theme());
     }
     if(props()?.part==="status") {
-      watchSpaces(this,cx);
-      if(!checking()) observeBranches(this,cx);
-      watchInbox(this,cx);
-      watchSleep(this,cx);
-      watchGit(this,cx);
+      if(!moving) {
+        watchSpaces(this,cx);
+        if(!checking()) observeBranches(this,cx);
+        watchInbox(this,cx);
+        watchSleep(this,cx);
+        watchGit(this,cx);
+      }
       return div().relative().size_full().child(transition(this,cx)).child(status(this));
     }
     if(props()?.part==="brand") return brand().on_size_change((size,cx)=>{
       if(typeof host==="function" && host()?.active===false) return;
-      cx.spawn(async()=>setShared("studio.sideWidth",size.width));
+      if(size.width===shared("studio.sideWidth")) return;
+      cx.spawn(async()=>{
+        if(!this.closed && size.width!==shared("studio.sideWidth")) setShared("studio.sideWidth",size.width);
+      });
     });
     if(props()?.part==="sessions") return sidebar(this,cx);
     if(checking()) return div();
@@ -332,7 +354,9 @@ export default class Studio extends View {
     const t=theme(),s=this.s;
     const body=v_flex().id("studio").size_full().min_h(0).overflow_hidden().text_size(13).text_color(t.foreground)
       .on_size_change((size,cx)=>{
-        this.width=size.width/(settings().zoom||1)-2*previewInset;
+        const width=size.width/(settings().zoom||1)-2*previewInset;
+        if(width===this.width) return;
+        this.width=width;
         cx.notify();
       });
 
@@ -366,7 +390,9 @@ export default class Studio extends View {
             else if(!s.editor || (!s.raw && rich.test(s.path))) this.editFocus.focus();
           }))
           .on_size_change((size,cx)=>{
-            this.bodySize={width:size.width,height:size.height,top:46+tabHeight};
+            const next={width:size.width,height:size.height,top:46+tabHeight};
+            if(sameBox(this.bodySize,next)) return;
+            this.bodySize=next;
             cx.notify();
           }).child(display(s,this.width)))
       .child(transferBar(this) || h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(this.width<340?4:12).gap(this.width<340?2:6).items_center().id("preview-tools").overflow_x_scroll()
@@ -379,10 +405,17 @@ export default class Studio extends View {
           .child(action("diff",s.diff?"back":"diff",showLabels?(s.diff?"返回":"差异"):"",s.diff?"返回预览":"与 Git HEAD 比较",cx=>{
             s.diff=!s.diff;s.editor?.release();s.editor=null;s.data=null;s.error=null;this.load(cx);
           },s.diff)))
-        .when(!s.browse && !s.error && s.data?.count>1,x=>x
-          .child(action("prev","prevPage","","上一页",cx=>{s.page=Math.max(1,s.page-1);s.renderedPage=null;this.load(cx,"page");}))
-          .child(div().flex_none().text_size(12).child(s.page+" / "+s.data.count))
-          .child(action("next","nextPage","","下一页",cx=>{s.page=Math.min(s.data.count,s.page+1);s.renderedPage=null;this.load(cx,"page");})))
+        .when(!s.browse && !s.error && s.data?.count>1,x=>{
+          const step=(delta,cx)=>{
+            const nextPage=Math.max(1,Math.min(s.data.count,s.page+delta));
+            if(nextPage===s.page) return;
+            s.page=nextPage;s.renderedPage=null;this.load(cx,"page");
+          };
+          return x
+            .child(action("prev","prevPage","","上一页",cx=>step(-1,cx)))
+            .child(div().flex_none().text_size(12).child(s.page+" / "+s.data.count))
+            .child(action("next","nextPage","","下一页",cx=>step(1,cx)));
+        })
         .when(!s.browse && !s.error && !!s.data?.file,x=>x
           .child(action("minus","zoomOut","","缩小",()=>zoomTo(s,s.zoom-.25)))
           .child(action("scale","fit",this.width>=340?Math.round(s.zoom*100)+"%":"","适应窗口 · 当前 "+Math.round(s.zoom*100)+"%",()=>recenter(s)))

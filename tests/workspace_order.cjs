@@ -234,4 +234,30 @@ remember();
 assert.deepEqual(commands,[]);
 assert(!records.get("studio.workspaceOrder").items.some(item=>item.id==="new"));
 assert.deepEqual(records.get("studio.workspaceOrder").starts,[]);
+
+// Unpinned pending workspace stays at top of unpinned section on first launch.
+records.set("studio.pendingWorkspaces",[{id:"pending2",folder:"/path/未置顶"}]);
+const p2=api.workspaceList().find(s=>s.id==="pending2");
+api.startPending(p2,{machine:"",folder:"/path/未置顶"});
+list.push(space("new2","/path/未置顶"));
+remember();
+assert.deepEqual(ids(),["lab/a","new2","b","a"]);
+
+// Fast drag across a slot still commits on release, and stale menu source expires.
+const fast=scene();
+fast.start("b",42*2+15);
+fast.move(42*2+25);
+fast.end(42*1+15);
+assert.deepEqual(ids(),["lab/a","b","new2","a"]);
+const staleMenu=scene();
+staleMenu.view.workspaceMenuSource={id:"a",at:Date.now()-6000};
+popup("a");click("workspace-showLess");
+staleMenu.draw();
+assert(!staleMenu.view.workspaceLanding);
+assert.equal(staleMenu.view.workspaceMenuSource,null);
+const renameView=popup("a");
+click("workspace-edit");
+api.workspaceMenu(renameView);
+assert(clicks.has("cancel-title"));
+assert(nodes.get("workspace-rename").handlers.on_key_down);
 console.log("Workspace title, rename, pin, drag, menu, reload, offline, first launch and stale actions passed");

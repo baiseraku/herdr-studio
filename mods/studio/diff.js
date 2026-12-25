@@ -3,7 +3,8 @@ import { exec } from "herdr";
 // Ask Git for totals and the patch in the same read. This also catches a
 // partial transport response ending exactly between two valid hunks.
 const readOnly=["--no-pager","--literal-pathspecs","--no-optional-locks",
-  "-c","core.quotePath=false","-c","core.fsmonitor=false","-c","diff.autoRefreshIndex=false","-c","diff.suppressBlankEmpty=false"];
+  "-c","core.quotePath=false","-c","core.fsmonitor=false","-c","diff.autoRefreshIndex=false",
+  "-c","diff.suppressBlankEmpty=false","-c","diff.submodule=short"];
 const options=["--no-ext-diff","--no-textconv","--no-color","--no-renames",
   "--patch","--numstat","-z","--unified=3"];
 const incomplete="差异内容不完整或格式异常，无法核对。请刷新或用 Git 查看。";
@@ -11,12 +12,12 @@ const incomplete="差异内容不完整或格式异常，无法核对。请刷�
 export async function readDiff(path,on) {
   const slash=path.lastIndexOf("/"), cwd=path.slice(0,slash)||"/", name=path.slice(slash+1);
   const git=async args=>{
-    try { return await exec("git",readOnly.concat(args),{cwd,on}); }
+    try { return await exec("env",["LC_ALL=C","GIT_TERMINAL_PROMPT=0","git",...readOnly,...args],{cwd,on,timeout:15000}); }
     catch { throw Error("Git 读取失败，请检查目录、连接或差异大小（输出上限 8 MiB）"); }
   };
   const repo=await git(["rev-parse","--is-inside-work-tree"]);
   if(repo.code!==0 || repo.stdout.trim()!=="true") {
-    if(repo.stderr.includes("not a git repository") || repo.code===0)
+    if(/not a git repository|不是.*[Gg]it.*仓库/i.test(repo.stderr) || repo.code===0)
       return {notice:"该文件不在 Git 工作区中，无法与 HEAD 比较"};
     throw Error(repo.stderr.trim()||"无法访问 Git 仓库");
   }
@@ -40,11 +41,11 @@ export async function readDiff(path,on) {
         const script=[
           'tmp=$(mktemp -d) || exit 1',
           'trap \'rm -f "$tmp/index" "$tmp/index.lock"; rmdir "$tmp"\' EXIT',
-          'GIT_INDEX_FILE="$tmp/index" git -c core.hooksPath=/dev/null -c core.fsmonitor=false read-tree "$1" || exit 1',
-          'shift', 'GIT_INDEX_FILE="$tmp/index" git "$@"'
+          'LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_INDEX_FILE="$tmp/index" git -c core.hooksPath=/dev/null -c core.fsmonitor=false read-tree "$1" || exit 1',
+          'shift', 'LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_INDEX_FILE="$tmp/index" git "$@"'
         ].join("\n");
         try {
-          result=await exec("sh",["-c",script,"studio",oid,...readOnly,...args],{cwd,on});
+          result=await exec("sh",["-c",script,"studio",oid,...readOnly,...args],{cwd,on,timeout:15000});
         } catch {
           throw Error("Git 读取失败，请检查目录、连接或差异大小（输出上限 8 MiB）");
         }

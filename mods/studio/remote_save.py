@@ -53,10 +53,11 @@ def consume(cache, directory):
             pass
 
 
-def save_via_bridge(cwd, identifier, key, path, original, modified):
+def save_via_bridge(cwd, identifier, key, path, original, modified, info=None):
     if not key:
         return {"error": "镜像不可写"}
-    info = ferret_bridge.call_json("detect", {"cwd": str(cwd)}, timeout=8).get("mirror")
+    if info is None:
+        info = ferret_bridge.call_json("detect", {"cwd": str(cwd)}, timeout=8).get("mirror")
     if not info or info.get("id") != identifier or info.get("binding") != key:
         return {"error": "镜像绑定已变化，请重新打开工作区"}
     if not info.get("writable"):
@@ -81,4 +82,7 @@ def save_via_bridge(cwd, identifier, key, path, original, modified):
         )
     except ferret_bridge.BridgeError as exc:
         return {"error": str(exc)}
-    return json.loads(reply["output"])
+    try:
+        return json.loads(reply["output"])
+    except (KeyError, ValueError, TypeError):
+        return {"error": "远端保存响应无效，请刷新核对"}

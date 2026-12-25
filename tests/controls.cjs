@@ -22,8 +22,9 @@ const bindings={appHome:()=>"/studio",home:()=>"/home",terminals:()=>jobs,checki
   h_flex:element,v_flex:element,div:element,icon:element,action:element,theme:()=>({}),
   readTextFile:async path=>path.endsWith(".json")?'{"enabled":true,"other":42}':"local",
   shared:()=>true,setShared:(...args)=>writes.push(args),writeTextFile:async(...args)=>writes.push(args),
-  exec:async (file,args)=>{
+  exec:async (file,args,opts)=>{
     calls.push(args);
+    if(file.endsWith("lid")) assert.equal(opts.timeout,args[0]==="restore"?120000:5000);
     return {code:0,stdout:JSON.stringify(file.endsWith("lid")?state:{terminals:jobs})};
   }};
 const api=new Function(...Object.keys(bindings),source+";return {controls,initControls,changeControl,lidActive,applyService}")(...Object.values(bindings));
@@ -70,5 +71,13 @@ async function open(panel){
   const failApi=new Function(...Object.keys(bindings),source+";return {applyService}")(...Object.values({...bindings,exec:failExec}));
   await assert.rejects(failApi.applyService("task",true));
   assert.equal(writes.length,writesBefore);
+  // Empty or corrupted task-awake.json must not break awake controls.
+  const corruptApi=new Function(...Object.keys(bindings),source+";return {initControls}")(
+    ...Object.values({...bindings,readTextFile:async()=>"{broken"}));
+  const cv={};
+  corruptApi.initControls(cv,{panel:"awake"},cx);
+  await Promise.all(pending);
+  assert.equal(cv.taskEnabled,true);
+  assert.equal(cv.warning,undefined);
   console.log("Studio control panels, explicit lid consent and service scoping passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

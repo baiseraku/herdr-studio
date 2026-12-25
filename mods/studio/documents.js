@@ -7,6 +7,29 @@ import { action, icon } from "./ui.js";
 import { html } from "./web.js";
 
 export const stripHeight=36;
+const MAX_CACHED_TABS=8;
+let useClock=0;
+
+function normalizePath(p) {
+  if(!p) return "";
+  const collapsed=p.replace(/\/+/g,"/");
+  return collapsed.length>1?collapsed.replace(/\/+$/,""):collapsed;
+}
+
+function evictInactive(source,activeDoc) {
+  const tabs=source.tabs;
+  if(!tabs || tabs.length<=MAX_CACHED_TABS) return;
+  const loaded=tabs.filter(d=>d!==activeDoc && !d.retired && !d.draft && !d.transfer &&
+    (d.editor || d.data));
+  if(loaded.length<=MAX_CACHED_TABS) return;
+  loaded.sort((a,b)=>(a.lastUsed||0)-(b.lastUsed||0));
+  for(const doc of loaded.slice(0,loaded.length-MAX_CACHED_TABS)) {
+    doc.serial=(doc.serial||0)+1;
+    doc.editor?.release();
+    doc.editor=null;
+    doc.data=null;
+  }
+}
 
 export function activate(view,source,doc,cx) {
   if(view.closed || source!==view.pair[view.pair.active] || source.retired ||
@@ -17,6 +40,8 @@ export function activate(view,source,doc,cx) {
   if(view.s.draft) view.s.draft.confirm=null;
   source.current=doc;
   source.tabStart=null;
+  if(doc) doc.lastUsed=++useClock;
+  evictInactive(source,doc);
   view.s=doc||source;
   view.watch(cx);
   if(doc) view.load(cx,"select");
@@ -30,7 +55,8 @@ export function openDocuments(view,paths,cx,manual=true) {
   if(manual) view.pair.auto=false;
   const tabs=source.tabs??=[];
   let doc;
-  for(const path of paths) {
+  for(const rawPath of paths) {
+    const path=normalizePath(rawPath);
     if(!path) continue;
     doc=tabs.find(d=>d.path===path);
     if(!doc) {

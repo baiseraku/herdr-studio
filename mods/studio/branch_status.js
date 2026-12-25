@@ -78,11 +78,15 @@ export function startGit(view,cx) {
 
 export function watchGit(view,cx,force=false) {
   if(checking() || view.closed) return;
+  const visible=host()?.visible!==false;
+  if(!visible) {
+    view.gitVisible=false;
+    return;
+  }
   const scope=gitScope();
   const key=JSON.stringify([scope?.key,scope?.choice,scope?.hint,shared(signal)]);
-  const visible=host()?.visible!==false;
-  const resumed=visible && view.gitVisible===false;
-  view.gitVisible=visible;
+  const resumed=view.gitVisible===false;
+  view.gitVisible=true;
   const working=!!scope && agents().some(a=>a.pane===scope.pane && a.status==="working");
   const finished=view.gitWorking && !working;
   view.gitWorking=working;

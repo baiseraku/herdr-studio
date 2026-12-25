@@ -40,7 +40,7 @@ const loads=[];
 view.load=()=>loads.push(view.s.path);
 
 (async()=>{
-  view.open(["/a/x.pdf","/b/x.pdf","/b/x.pdf"],cx);
+  view.open(["/a/x.pdf","/b/x.pdf","/b//x.pdf/"],cx);
   const [a,b]=source.tabs;
   assert.equal(source.tabs.length,2);
   assert.equal(view.s,b);
@@ -156,5 +156,17 @@ view.load=()=>loads.push(view.s.path);
   assert(!pinned.retired);
   sessions.retire(pair);
   assert(pinned.retired && pinned.scroll.released);
+
+  // LRU eviction releases editor and data for >8 inactive non-draft tabs.
+  const lruPair=createPair("/lru",null,"t3");
+  view.pair=lruPair;view.s=lruPair.mine;
+  view.load=()=>{view.s.data={text:view.s.path};view.s.editor=resource();};
+  for(let i=0;i<11;i++) view.open("/lru/f"+i+".txt",cx);
+  assert.equal(lruPair.mine.tabs.length,11);
+  assert.equal(lruPair.mine.tabs[0].data,null);
+  assert.equal(lruPair.mine.tabs[0].editor,null);
+  assert.equal(lruPair.mine.tabs[1].data,null);
+  assert(lruPair.mine.tabs[10].data && lruPair.mine.tabs[10].editor);
+  sessions.retire(lruPair);
   console.log("Document tabs, multi-open, paging, drafts, mirror rebind, delayed reads and cleanup passed");
 })().catch(error=>{console.error(error);process.exitCode=1});

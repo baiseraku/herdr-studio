@@ -42,8 +42,19 @@ export function files(view) {
       .when(!dir && remoteFile(s),x=>x.child(action("download-"+(recent?"recent-":"")+path,
         "download","","另存到本地",cx=>saveAs(view,path,cx))));
   };
-  const entries=(s.entries||[]).filter(e=>e.slice(1).toLowerCase().includes(query))
-    .map(e=>({path:s.dir.replace(/\/$/,"")+"/"+e.slice(1),dir:e[0]==="d"}));
+  const raw=s.entries||[];
+  let cache=s._filterCache;
+  if(!cache || cache.entries!==raw || cache.query!==query || cache.dir!==s.dir) {
+    const prefix=s.dir?s.dir.replace(/\/$/,"")+"/":"/";
+    const list=[];
+    for(const e of raw) {
+      const name=e.slice(1);
+      if(!query || name.toLowerCase().includes(query))
+        list.push({path:prefix+name,dir:e[0]==="d"});
+    }
+    cache=s._filterCache={entries:raw,query,dir:s.dir,list};
+  }
+  const entries=cache.list;
   view.match=entries[0];
   const count=s.limit||500;
   const here=!s.remote && !s.on && s.dir?.startsWith(home()+"/")?"~"+s.dir.slice(home().length):s.dir;
@@ -105,8 +116,10 @@ export function toolbar(view) {
 function openButton(view,s) {
   return action("open","pickFile",view.width>=(s.browse?380:590)?"打开文件":"","从本机选择文件",cx=>cx.spawn(async cx=>{
     view.pair.auto=false;
-    const paths=await pickFiles({multiple:true});
-    if(paths?.length && view.s===s) localFile(view,paths,cx);
-    cx.notify();
+    try {
+      const paths=await pickFiles({multiple:true});
+      if(paths?.length && view.s===s) localFile(view,paths,cx);
+    } catch {}
+    if(!view.closed) cx.notify();
   }));
 }

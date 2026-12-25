@@ -133,6 +133,13 @@ class RuntimeCtlTests(unittest.TestCase):
         code, ver_sleep = self._run_ctl("verify", "--agent", "codex", "--address", "t10", "--pid", str(p.pid))
         self.assertTrue(ver_sleep["verified"])
         self.assertTrue(ver_sleep["sleeping"])
+        # Sleeping verify must also validate expected helperOptions
+        code, ver_mismatch = self._run_ctl(
+            "verify", "--agent", "codex", "--address", "t10", "--pid", str(p.pid),
+            "--expected", json.dumps({"model": "gpt-5"}),
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse(ver_mismatch["verified"])
         with patch.object(ctl.store, "hc_list", return_value=[term]), \
              patch.object(ctl.store, "hc_get", return_value=term):
             disc = ctl.cmd_discover(str(self.home / ".codex"))
@@ -140,6 +147,63 @@ class RuntimeCtlTests(unittest.TestCase):
         code, denied = self._run_ctl("control", "--action", "resume", "--instances", iid)
         self.assertEqual(code, 1)
         self.assertEqual(denied["results"][0]["error"], "studio_sleeping")
+
+        # Wake from studioSleep, then stop_for_switch + resume must NOT deadlock
+        sleep_row = store.lookup_instance(iid)
+        woke = store.control_socket(iid, "wake", 8.0, sleep_row)
+        self.assertTrue(woke["ok"], woke)
+        after_wake = store.lookup_instance(iid)
+        self.assertNotIn("studioSleep", after_wake)
+        expected2 = json.dumps({iid: {"sessionId": sid, "childPid": after_wake["childPid"]}})
+        code, stopped2 = self._run_ctl("control", "--action", "stop_for_switch",
+                                       "--instances", iid, "--expected", expected2)
+        self.assertEqual(code, 0, stopped2)
+        self.assertFalse(store.sleeping(store.lookup_instance(iid)))
+        code, resumed2 = self._run_ctl("control", "--action", "resume", "--instances", iid)
+        self.assertEqual(code, 0, resumed2)
+        self.assertEqual(resumed2["results"][0]["status"], "running")
+
+    def test_ctl_edge_cases_and_setup_disabled_mcode(self):
+        # store_busy must not be rewritten to launcher_unavailable
+        with patch.object(ctl.store, "lifecycle_lock", side_effect=store.StoreError("store_busy")):
+            res = ctl.cmd_control("stop_for_switch", ["inst_abc"])
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["results"][0]["error"], "store_busy")
+        # valid_instance runs before acting on earlier instances
+        with patch.object(ctl.store, "control_socket") as sock:
+            with self.assertRaises(store.StoreError):
+                ctl.cmd_control("status", ["valid_1", "../bad"])
+            sock.assert_not_called()
+        # discover must not collapse multiple entries with herdrAddress=None
+        pid = os.getpid()
+        home_str = str((self.home / ".codex").resolve())
+        fake_rows = {
+            "inst1": dict(agent="codex", instanceId="inst1", launcherPid=pid, childPid=pid,
+                          state="running", herdrAddress=None, codexHome=home_str),
+            "inst2": dict(agent="codex", instanceId="inst2", launcherPid=pid, childPid=pid,
+                          state="running", herdrAddress=None, codexHome=home_str),
+        }
+        with patch.object(ctl.store, "load_instances", return_value=fake_rows), \
+             patch.object(ctl.store, "hc_list", return_value=[]):
+            disc = ctl.cmd_discover(home_str)
+            ids = {s["instanceId"] for s in disc["sessions"]}
+            self.assertEqual(ids, {"inst1", "inst2"})
+        # setup continues installing codex hook when MiniMax hooks are disabled
+        mroot = self.home / ".minimax"
+        mroot.mkdir(parents=True, exist_ok=True)
+        (mroot / "hooks.json").write_text('{"enabled": false}\n')
+        out = setup.configure_herdr(self.home, hooks=True)
+        self.assertTrue(out["codexHook"])
+        self.assertFalse(out["mcodeHook"])
+        self.assertIn("mcodeHookSkipped", out)
+        # Newly created codex hooks.json must not include MiniMax's enabled flag
+        codex_hooks = json.loads((self.home / ".codex/hooks.json").read_text())
+        self.assertNotIn("enabled", codex_hooks)
+        # mutate_instance skips rewriting when doc["instances"] is unchanged
+        store.update_instance("noop1", dict(instanceId="noop1", launcherPid=pid))
+        with patch.object(store, "write_file", wraps=store.write_file) as wf:
+            store.mutate_instance("noop1", lambda entries, key: entries.get(key))
+            wf.assert_not_called()
 
 
 if __name__ == "__main__":
