@@ -34,19 +34,52 @@ const exec=async (cmd,args,opts)=>{
   return shell(cmd,args,opts.cwd);
 };
 const gitAPI=bundle(["git"],{exec,appHome:()=>"/test"},"locate,branches,dirty,localName,switchBranch");
-const clicks=new Map(),texts=[];
+const clicks=new Map(),texts=[],styles=new WeakMap();
 const space={id:"s1",name:"Demo",active:true};
 let task;
 function widget(){
   let id;
+  const style={children:[]};
   const node=new Proxy({},{get:(_,method)=>(...args)=>{
     if(method==="child" && typeof args[0]==="string") texts.push(args[0]);
+    if(method==="child") style.children.push(args[0]);
+    if(method==="children") style.children.push(...args[0]);
+    if(method==="bg" || method==="hover" || method==="rounded") style[method]=args[0];
     if(method==="id") id=args[0];
     if(method==="on_click") clicks.set(id,args[0]);
     if(method==="when" && args[0]) args[1](node);
     return node;
   }});
+  styles.set(node,style);
   return node;
+}
+function checkHighlights() {
+  const theme=()=>({selected:"selected",hover:"hover",popover:"popover",accent:"accent"});
+  const {gitRow}=bundle(["branch_ui"],{theme,div:widget,h_flex:widget,v_flex:widget,icon:widget},"gitRow");
+  const hoverBackground=style=>{
+    const layer=widget();
+    style.hover?.(layer);
+    return styles.get(layer).bg;
+  };
+  const draw=(selected,choose)=>{
+    const button=widget();
+    const row=styles.get(gitRow({id:"sample",title:"feature",selected,choose,actions:[button]}));
+    assert.equal(row.children.at(-1),button);
+    const info=styles.get(row.children.at(-2));
+    assert.equal(info.bg,undefined);
+    assert.equal(info.hover,undefined,"the title must never paint a second background");
+    return row;
+  };
+  const normal=draw(false,()=>{});
+  assert.equal(hoverBackground(normal),"hover");
+  assert.equal(hoverBackground(styles.get(normal.children.at(-1))),"popover");
+  for(const choose of [null,()=>{}]) {
+    const current=draw(true,choose);
+    assert.equal(current.rounded,normal.rounded);
+    assert.equal(current.bg,"selected");
+    assert.equal(current.hover,undefined,"hover cannot override the current branch");
+  }
+  assert.equal(draw(false,null).hover,undefined,"disabled rows only highlight their buttons");
 }
 const input={value:()=>input.text,set_value:v=>input.text=v,on(){},focus(){},release(){}};
 const cx={focus_handle:()=>({focus(){}}),notify(){},spawn:f=>task=f(cx),timer:{after(){}}};
@@ -59,6 +92,7 @@ function click(view,id,api) {
 }
 
 (async()=>{
+  checkHighlights();
   fs.mkdirSync(repo);
   git("init","-b","main");
   const example=path.join(repo,"example");

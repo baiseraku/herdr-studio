@@ -128,7 +128,7 @@ function change(view,row,cx) {
 
 function chooser(view) {
   const t=theme(),info=view.info,items=info.folders||[];
-  const list=v_flex().id("git-folders").flex_1().min_h(0).overflow_y_scrollbar().gap(2);
+  const list=v_flex().id("git-folders").flex_1().min_h(0).overflow_y_scrollbar().gap(4);
   if(!items.length) return list.items_center().justify_center().gap(9)
     .child(icon("repo",25,t.muted)).child("当前目录没有 Git 仓库")
     .child(subtitle("请在终端进入项目目录后重试"));
@@ -165,7 +165,7 @@ function closedRows(view,list,hidden,query) {
 
 function branchRows(view) {
   const query=view.search.value().trim(),agent=isolated(view);
-  const list=v_flex().id((view.showClosed?"git-closed-rows-":"git-rows-")+query).flex_1().min_h(0).overflow_y_scrollbar().gap(2);
+  const list=v_flex().id((view.showClosed?"git-closed-rows-":"git-rows-")+query).flex_1().min_h(0).overflow_y_scrollbar().gap(4);
   const repo=view.info.repo,hidden=closedNames(repo);
   if(view.showClosed) return closedRows(view,list,hidden,query);
   const rows=view.rows.filter(r=>!hidden.has(localName(r)) && matches(r.name,query));
@@ -176,7 +176,7 @@ function branchRows(view) {
   for(const remote of [false,true]) {
     const group=rows.filter(r=>r.remote===remote);
     if(!group.length) continue;
-    list.child(h_flex().h(26).flex_none().px(10).gap(6).items_center()
+    list.child(h_flex().h(28).flex_none().px(13).gap(6).items_center()
       .child(subtitle(remote?"远程跟踪分支":view.mirror?"服务器分支":"本地分支")).child(subtitle(String(group.length))));
     for(const row of group) {
       const disabled=unavailable(view,row);
