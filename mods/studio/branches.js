@@ -1,5 +1,4 @@
 import { initLaunch, launchMenu, launchTarget } from "./launch.js";
-import { branchJob } from "./agent_branch.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { closeOverlay, notify, theme } from "herdr";
@@ -77,12 +76,8 @@ function load(view,cx,choice) {
 }
 
 function unavailable(view,row) {
-  if(row.current) return "当前";
-  if(row.occupied) {
-    const entry=isolated(view) && branchJob(view.scope.on,row);
-    if(!entry) return "其他目录已检出";
-    if(entry.owners.length) return "对话使用中";
-  }
+  if(row.current && (!isolated(view) || row.unborn)) return "当前";
+  if(row.occupied && !isolated(view)) return "其他目录已检出";
   if(row.remote && view.rows.some(r=>!r.remote && r.name===localName(row))) return view.mirror?"服务器已有同名分支":"已有本地分支";
   return "";
 }
@@ -163,8 +158,10 @@ function branchRows(view) {
       .child(subtitle(remote?"远程跟踪分支":view.mirror?"服务器分支":"本地分支")).child(subtitle(String(group.length))));
     for(const row of group) {
       const disabled=unavailable(view,row);
-      const note=disabled || (row.occupied?"继续使用":remote?"创建并跟踪":row.oid?.slice(0,7));
-      const tip=[row.name,row.upstream,disabled || (agent?"在此分支启动新对话":remote?"创建并切换到 "+localName(row):"切换分支")]
+      const reuse=agent && (row.occupied || row.current);
+      const note=disabled || (reuse?(row.current?"当前 · 共享目录":"共享目录"):remote?"创建并跟踪":row.oid?.slice(0,7));
+      const tip=[row.name,row.upstream,disabled || (reuse?"新对话将共享文件和未提交的修改":
+        agent?"在此分支启动新对话":remote?"创建并切换到 "+localName(row):"切换分支")]
         .filter(Boolean).join(" · ");
       list.child(rowButton("ref-"+row.ref,"branch",row.name,
         note,tip,disabled?null:cx=>change(view,row,cx),row.current));

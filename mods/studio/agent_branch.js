@@ -17,10 +17,6 @@ async function call(on,cwd,request,valid) {
   return data;
 }
 
-export function branchJob(on,row) {
-  return Object.values(entries()).find(e=>e.on===on && e.job.folder===row.checkout && e.job.branch===row.name);
-}
-
 // A terminal can change cwd, sleep or move to another pane. Keep its address
 // until the terminal closes, including background terminals without a pane.
 function owners(entry,all=panes(),core=terminals()) {
@@ -51,15 +47,20 @@ const current=entry=>entries()[entry.job.id]?.job.lease===entry.job.lease;
 
 export async function prepareBranch(selection,valid) {
   const {repo,row,commit}=selection;
-  const prior=row.occupied?branchJob(repo.on,row):null;
-  if(row.occupied && (!prior || !free(prior))) throw Error("该分支正在使用，请先关闭对应对话");
-  const request=prior?{op:"resume",job:prior.job,oid:row.oid}:
-    {op:"prepare",row,commit,head:repo.head,gitDir:repo.gitDir};
-  const {job}=await call(repo.on,prior?.job.root||repo.cwd,request,
-    ()=>valid() && (!prior || (current(prior) && free(prior))));
-  if(!job?.folder || !job.id || !job.lease) throw Error("未能确认分支目录");
-  const entry={job,on:repo.on,hold:Date.now()+60000,owners:[]};
-  setShared(key,{...entries(),[job.id]:entry});
+  const checkout=row.current?repo.cwd:row.checkout;
+  const prior=checkout && Object.values(entries()).find(e=>e.on===repo.on && e.job.folder===checkout);
+  const request={op:"prepare",row,commit,head:repo.head,gitDir:repo.gitDir};
+  if(prior) request.job=prior.job;
+  const {job,folder}=await call(repo.on,repo.cwd,request,()=>valid() && (!prior || current(prior)));
+  // A user's existing checkout stays outside Studio's collection registry.
+  if(!prior && checkout && folder===checkout) return folder;
+  if(!job?.folder || !job.id || !job.lease || (checkout && checkout!==job.folder))
+    throw Error("未能确认分支目录");
+  const next={...entries()};
+  const previous=next[job.id];
+  // Preserve terminals that changed cwd while the new conversation was starting.
+  next[job.id]={job,on:repo.on,hold:Date.now()+60000,owners:previous?.owners||[]};
+  setShared(key,next);
   return job.folder;
 }
 
@@ -78,7 +79,8 @@ export function observeBranches(view,cx) {
     for(const e of update) {
       if(!current(e) || !ready(e)) continue;
       const active=owners(e);
-      next[e.job.id]={...e,owners:active,hold:active.length?0:Date.now()+30000};
+      const hold=active.length?e.hold:Math.max(e.hold,Date.now()+30000);
+      next[e.job.id]={...e,owners:active,hold};
     }
     setShared(key,next);
   });

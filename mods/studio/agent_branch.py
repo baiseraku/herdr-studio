@@ -90,7 +90,7 @@ def prepare(cwd, common, request):
     require(name and name != 'HEAD' and not name.startswith('-') and '@{' not in name
             and git(cwd, 'check-ref-format', '--branch', name) == name, '分支名无效')
     ref = 'refs/heads/'+name
-    require(current != ref and not (remote and row.get('create')))
+    require(not (remote and row.get('create')))
     target = start
     if not row.get('create'):
         source = 'refs/remotes/'+row['name'] if remote else ref
@@ -101,6 +101,20 @@ def prepare(cwd, common, request):
         require(not oid(cwd, ref), '已有同名分支')
     root = primary(cwd)
     require(repository(root) == common)
+    if row.get('current') or row.get('occupied'):
+        require(not remote and not row.get('create'))
+        folder = cwd if row.get('current') else Path(row['checkout'])
+        require(repository(folder) == common and branch(folder) == ref and oid(folder, 'HEAD') == target)
+        if request.get('job'):
+            job = request['job']
+            require(job['folder'] == str(folder) and job['branch'] == name)
+            return existing(root, common, dict(op='resume', job=job, oid=target))
+        # Validate the live Git registration without taking ownership of it.
+        if folder != root:
+            marker = metadata(common, folder)
+            require(not marker.exists() and not (marker.parent/'locked').exists())
+        return {'folder': str(folder)}
+    require(current != ref and not request.get('job'))
     # Track the integration branch, even when launching from a feature branch.
     base = next((r for r in ('refs/heads/main', 'refs/heads/master') if oid(root, r)), branch(root))
     require(base and base != ref, '请选择一个开发分支')
@@ -166,7 +180,7 @@ def existing(root, common, request):
         head = oid(folder, 'HEAD')
         if request['op'] == 'resume':
             require(head and head == request['oid'])
-            require(not in_use(folder), '已有程序在使用此分支')
+            # Invalidate queued cleanup while allowing other conversations to stay open.
             job['lease'] = uuid.uuid4().hex
             f.seek(0)
             json.dump(job, f)

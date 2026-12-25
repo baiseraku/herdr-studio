@@ -107,6 +107,8 @@ export function launchMenu(view) {
       .child("新对话"))
     .child(div().h(20).flex_none().px(10).text_size(11).text_color(t.muted)
       .truncate().text_ellipsis_start().tooltip(path).child(path))
+    .when(!!(selection?.row.current || selection?.row.occupied),x=>x.child(
+      div().px(10).py(5).text_size(12).text_color(t.muted).child("同一分支的对话共享文件和未提交的修改")))
     .when(!!view.error,x=>x.child(div().px(10).py(5).text_size(12).text_color(t.blocked).child(view.error)))
     .when(!selection && !!view.folder,x=>x.child(row("launch-branch",icon("branch",16,t.accent),
       "选择分支",()=>pickBranch(view),"新对话")))

@@ -80,7 +80,7 @@ function click(view,id,api) {
   const focus={tab:"one",pane:"first",terminal:"t1"};
   const host={
     spaces:()=>[{...space,machine,tabs:[{id:"one"}],folder:root}],focused:()=>focus,
-    panes:()=>[{...focus,cwd:root,program:{agent:true}},...extra],
+    panes:()=>[{...focus,cwd:focus.cwd||root,program:{agent:true}},...extra],
     terminals:()=>live,machines:()=>[{name:machine,layout}],
     shared:k=>state.get(k),setShared:(k,v)=>state.set(k,structuredClone(v)),
     agents:()=>[],checking:()=>false,host:()=>({visible:true}),Date:{now:()=>now},
@@ -95,7 +95,7 @@ function click(view,id,api) {
     InputState:{new:()=>input},Input:{new:widget},
     action:(id,glyph,label,tip,fn)=>{clicks.set(id,(_,cx)=>fn(cx));return widget();}
   };
-  const jobs=bundle(["agent_branch"],host,"prepareBranch,branchJob,observeBranches,startCollection");
+  const jobs=bundle(["agent_branch"],host,"prepareBranch,observeBranches,startCollection");
   const status=bundle(["branch_status"],host,"gitScope,chooseRepo,refreshGit,branchHeight");
   const launch=bundle(["workspaces","launch"],{...host,...jobs},"initLaunch,launchMenu,launchTarget,workspaceFolder");
   const api=bundle(["branches"],{...host,...gitAPI,...status,...jobs,...launch},"initBranches,branchMenu");
@@ -108,7 +108,7 @@ function click(view,id,api) {
     api.initBranches(menu,options,cx);
     await task;
     if(menu.picker) await click(menu,"repo-"+menu.info.folders.indexOf(name),api);
-    assert.equal(menu.info?.repo.cwd,repo,menu.warning);
+    assert.equal(menu.info?.repo.cwd,focus.cwd||repo,menu.warning);
     return menu;
   }
   async function choose(menu,ref) {
@@ -141,9 +141,36 @@ function click(view,id,api) {
   const taken=await popup();
   clicks.clear();
   api.branchMenu(taken);
-  assert(!clicks.has("ref-refs/heads/ui/card"));
-  assert(texts.includes("对话使用中"));
-  assert.equal(runs.length,1);
+  assert(clicks.has("ref-refs/heads/ui/card") && clicks.has("ref-refs/heads/main"));
+  assert(texts.includes("共享目录") && texts.includes("当前 · 共享目录"));
+  const jobsNow=()=>Object.values(state.get("studio.agentBranches"));
+  const firstLease=jobsNow()[0].job.lease;
+  fs.writeFileSync(path.join(first,"shared-edit"),"pending");
+  await choose(taken,"refs/heads/ui/card");
+  assert.equal(await start(taken),first);
+  assert(texts.includes("同一分支的对话共享文件和未提交的修改"));
+  assert.equal(fs.readFileSync(path.join(runs.at(-1)[1].folder,"shared-edit"),"utf8"),"pending");
+  fs.unlinkSync(path.join(first,"shared-edit"));
+  assert.notEqual(jobsNow()[0].job.lease,firstLease);
+  assert.deepEqual(jobsNow()[0].owners,["a"]);
+  extra.push({tab:"b",terminal:"b",cwd:first});
+  await observe();
+  assert.deepEqual(jobsNow()[0].owners,["a","b"]);
+  // A second launch from the managed directory must also reuse that checkout.
+  focus.cwd=first;
+  const same=await popup();
+  await choose(same,"refs/heads/ui/card");
+  assert.equal(await start(same),first);
+  const primary=await popup();
+  await choose(primary,"refs/heads/main");
+  assert.equal(await start(primary),repo);
+  delete focus.cwd;
+  const current=await popup();
+  await choose(current,"refs/heads/main");
+  assert.equal(await start(current),repo);
+  assert.equal(jobsNow().length,1);
+  assert.equal(git("worktree","list","--porcelain").match(/^worktree /gm).length,2);
+  assert.deepEqual(jobsNow()[0].owners,["a","b"]);
 
   const plus={};
   launch.initLaunch(plus,{space:space.id,machine},cx);
@@ -167,9 +194,14 @@ function click(view,id,api) {
   assert(fs.existsSync(first) && fs.existsSync(secondDir));
   git("merge","--no-ff","ui/card","-m","merged");
   await collect();
-  assert(fs.existsSync(first),"active pane");
+  assert(fs.existsSync(first),"active panes");
+  extra.shift();
+  await observe();
+  await collect();
+  assert.deepEqual(jobsNow().find(e=>e.job.folder===first).owners,["b"]);
+  assert(fs.existsSync(first),"second conversation still active");
   extra=[];
-  live=[{address:"a",state:"live",cwd:root}];
+  live=[{address:"b",state:"live",cwd:root}];
   await observe();
   await collect();
   assert(fs.existsSync(first),"parked terminal");
@@ -208,6 +240,9 @@ function click(view,id,api) {
   fs.renameSync(marker+".saved",marker);
   const shellProcess=require("node:child_process").spawn("/bin/sleep",["40"],{cwd:first});
   try {
+    const shared=await popup();
+    await choose(shared,"refs/heads/ui/card");
+    assert.equal(await start(shared),first);
     await collect();
     assert(fs.existsSync(first),"external working directory");
   } finally {
@@ -221,6 +256,19 @@ function click(view,id,api) {
   const again=await popup();
   await choose(again,"refs/heads/agent/图表");
   assert.equal(await start(again),secondDir);
+  const unmanaged=path.join(root,"external");
+  git("worktree","add","-b","external",unmanaged);
+  const external=await popup();
+  await choose(external,"refs/heads/external");
+  assert.equal(await start(external),unmanaged);
+  assert(!jobsNow().some(e=>e.job.folder===unmanaged));
+  const moved=await popup();
+  await choose(moved,"refs/heads/external");
+  git("-C",unmanaged,"switch","-c","other-topic");
+  const count=runs.length;
+  await click(moved,"launch-test",api);
+  assert.match(moved.flow.error,/变化/);
+  assert.equal(runs.length,count);
   const stale=await popup();
   await choose(stale,"outdated");
   git("commit","--allow-empty","-m","new HEAD");
@@ -237,5 +285,5 @@ function click(view,id,api) {
   assert.equal(git("branch","--show-current"),"main");
   assert.equal(fs.readFileSync(example,"utf8"),"unsaved");
   assert.deepEqual(alerts,[]);
-  console.log("Independent Agent checkouts, workspace and branch menus, reuse, tracking and guarded post-merge cleanup passed");
+  console.log("Independent Agent checkouts, shared branch conversations, workspace and branch menus, reuse, tracking and guarded post-merge cleanup passed");
 })().finally(()=>fs.rmSync(root,{recursive:true,force:true})).catch(e=>{console.error(e);process.exitCode=1;});
