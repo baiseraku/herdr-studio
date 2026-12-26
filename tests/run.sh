@@ -7,6 +7,7 @@ for file in tests/*.cjs; do [ "$file" = "tests/check_imports.cjs" ] && continue;
 python3 -B tests/test_git_mirror.py
 python3 -B tests/test_regressions.py
 python3 -B tests/test_reply_files.py
+python3 -B tests/test_chat.py
 python3 -B tests/test_remote_reply.py
 python3 -B tests/test_transfer.py
 python3 -B tests/test-mirror-save.py

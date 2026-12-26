@@ -1,5 +1,5 @@
 const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=["sessions","ui","dormancy","side","main"].map(n=>fs.readFileSync("mods/studio/"+n+".js","utf8"))
+const source=["sessions","ui","chat_mode","dormancy","side","main"].map(n=>fs.readFileSync("mods/studio/"+n+".js","utf8"))
   .join("\n").replace(/^import .*$/gm,"").replace("export default ","").replaceAll("export ","");
 const tree=JSON.parse(fs.readFileSync("layouts/studio.json"));
 const main=tree.children[0].children.find(n=>n.id==="main");
@@ -44,7 +44,7 @@ const api={appHome:()=>"/app",checking:()=>false,Date:fakeDate,theme:()=>({}),no
     assert(stack.children.some(n=>n.id===args.child));
     stack.active=args.child;
   },terminals:()=>core,panes:()=>[panel,{tab:"a",pane:"p5",terminal:"t5"}],
-  agents:()=>[{address:"t4",pinned,app,status:panel.status,since:200}],
+  agents:()=>[{address:"t4",pane:"p4",pinned,app,status:panel.status,since:200}],
   spaces:()=>[{active:true,tabs:[{id:"a",active}]}],
   exec:async(bin,args)=>{
     assert.equal(bin,"/usr/bin/python3");
@@ -147,6 +147,11 @@ const step=async view=>{
   draft.draft=false;
   mod.protectEdits(preview,cx);await flush();
   assert(row().idle);
+  options.set("studio.chatDrafts",{window:{keys:["t4@100"],until:now+100}});
+  assert(!row().idle,"an unsent chat draft protects its terminal");
+  now+=101;
+  assert(row().idle,"a stale window lease expires");
+  options.delete("studio.chatDrafts");
   mod.autoControl({},false);
   buttons.get("auto-sleep")();
   await step(view);
@@ -217,6 +222,11 @@ const step=async view=>{
   confirmation()();await flush();
   assert.deepEqual(requests,["wake"]);
   assert(!row().sleeping);
+  await show("terminal");
+  core[0].reported=true;
+  options.set("studio.chatViews",["t4@"+core[0].created_ms+"@"+app]);
+  await show("chat-page");
+  options.delete("studio.chatViews");
   await show("terminal");
   stack.active="sleep-page";
   await show("terminal");

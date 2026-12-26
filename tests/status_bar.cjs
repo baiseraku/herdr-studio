@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict"),fs=require("node:fs");
-const source=["frame","branch_visibility","branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
+const source=["frame","chat_mode","branch_visibility","branch_status","status"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")
   .replace(/^import .*$/gm,"").replaceAll("export ","")).join("\n");
 const items=new Map(),buttons=[],texts=[],popups=[],state=new Map();
 function element(){

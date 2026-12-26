@@ -1,8 +1,14 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-27 02:39:47 +08:00**
+最后更新 **2026-12-27 06:35:47 +08:00**
 
 ## 状态快照
+
+- **2026-12-27 06:35:47 +08:00** 本地 feat/studio-chat-gui 初版已备份热装，未合入 main、未推送。接手运行 `git status -sb && herdr-app status`。底栏滑块和 `herdr-app do studio.toggle-chat` 切换当前分屏。入口 `mods/studio/chat_mode.js:8`、`mods/studio/chat.js:219`、`mods/studio/runtime/chat.py:1`，用法见 README。当前 Codex 实窗 GUI→TUI→GUI 焦点和终端保持，零窗口错误，截图 build/studio-chat-preview.png。466 个安装项比对及三模块检查通过，初次备份 ~/.config/herdr-app/backups/studio-install-1dff89e9192f4d1eab3b2a9c19f08849，side.js 原件在 studio-install-04ae189754074454aa39b1fcf5b806fa。
+  - t4n 独立审查完成，启动登记、turn_context 与终端状态栏确认 gpt-6.3-astra low。已按意见修复 agy 进程绑定、MCode 空白判定、草稿休眠保护、Codex 混合事件、快切重读。发送前检查空输入、身份和轮次，Core 只允许 idle。Core 不提供会话 ID 原子条件，仍应避免手机同时输入或换会话。审批用 TUI。
+  - 全量 `bash tests/run.sh` 通过（log/gui-final.log），含隔离安装和回滚。真实 agy、mcode 各 4 份历史只读验证通过，hc 仅向隔离假服务验证参数。待用三种空闲测试对话分别从 GUI 发送后在手机接续，检查回复只入原会话一次、草稿和审批不被覆盖。未实测真实发送、手机联动或鼠标拖动。最大改动代码 18,084 字节。
+
+- **2026-12-27 02:46:20 +08:00** 原有改动已提交到本地 main，07b14e1，未推送。分支 feat/studio-chat-gui 已快进到该提交，基线回归通过（log/gui-main-baseline.log）。GUI 从 layouts/studio.json:146 接入，初版完成后用 Herdr Codex gpt-6.3-astra low 独立审查。
 
 - **2026-12-27 02:39:47 +08:00** 只读确认三种 CLI 都有结构化消息。Codex 0.179.0-alpha.5.1 和 mcode 0.9.2 见 `mods/studio/runtime/reply.py:14,48`。agy 1.6.4 的 4 份 [transcriptPath](https://antigravity.google/docs/hooks/) 均有 USER_INPUT、PLANNER_RESPONSE，可从 `runtime/history.py:38` 关联。建议 GUI 只读历史，输入走原终端。未实现或验证逐字流、审批与手机联动。
 
@@ -54,13 +60,7 @@
 - **2026-12-25 22:05:06 +08:00** `fix/bug修复和优化` 的 94 个文件已本地提交为 `06ac49a`，随后运行 `python3 install.py` 完成安装，未合并或推送。接手运行 `git status -sb && herdr-app status`。
   - `bash tests/run.sh`、源码 Studio 和 studio-home 检查通过。安装后逐字节核对 457 个文件一致，5 个工具可执行；安装版 studio、studio-home 和 studio-menu 的 `herdr-app check` 均通过。Studio 布局、7 个工作区、12 个标签、5 个终端及焦点未变，errors 为空。58 个旧文件备份于 `~/.config/herdr-app/backups/studio-install-d6576174d86b4793a44e7d1190575a7a/`。
 
-- **2026-12-25 21:41:45 +08:00** 分支 `fix/bug修复和优化` 经 `review-fixes` / `t2z` 两轮独立审查，高、中风险问题均已修复并回归。
-  - **独立审查修复加固**（新增 [mods/studio/todo_store.js](mods/studio/todo_store.js) 与 [tests/todos_sync.cjs](tests/todos_sync.cjs)）：
-    - 安全边界：`private_names.py` 仅豁免非叶子 `.github`、`.cache` 及精确匹配 `.{name}.studio-{32hex}` 的工作树目录（仍拦 `.config`/`.codex`/`.ssh` 及含敏感词段工作树名）；`transfer_io.py`/`commit_text.py` 恢复对 `root` 的 `O_NOFOLLOW`；`mirror.py` 缓存命中改写独立 `.seen` 标记不再触碰快照 `mtime`/`ctime`（避免失效 `slides.py`/`Render.swift` 缓存），`list`/`get`/`refresh` 免额外 `detect`。
-    - Git 与工作树：`git.js` 探测读取异常清除缓存并回退 `mirrorGit()`，`switchBranch()` 写前绕过负缓存强制复核，`dirty()` 合并为单次 `git status`；`agent_branch.py` 建树失败不再 `--force`/`rmtree`/全仓 `prune`，无论 `added` 真假均核验新建分支所有权与目标 OID 后再安全 `branch -d`，失败或 OID 变动时保留并明确报告。
-    - Runtime 引擎：`launcher_ops.py` 条件写盘与首次回滚统一校验 `generation` + `launcherPid` + 预期 `sessionId`，写盘失败保留 `_stop_pending` 退避重试；`launcher.py` 退出 `finally` 改为 `remove_owned_instance()` 按 `launcherPid` 条件删除；`stop_for_switch()` 先校验恢复参数再停进程；`history.py` `codex_safe_args()` 正确解析 `resume` 子命令后选项并对未知选项 fail-closed 返回 `None`；`dormancy.py` `tools_only` 严格按白名单拒绝附着式内联参数。
-    - Swift 与 UI：`Web.swift` 引入 `navigationGeneration`/`loadedGeneration` 代次，校验 `scrollTo` 无错才放行截图并在 `takeSnapshot` 完成回调复核代次防旧图覆盖；`Render.swift` 缓存键补入版本号 `v2`、`st_dev`/`st_ino`、纳秒 `mtime`/`ctime`；`Lid.swift` 的 `stop` 与 `restore` 均仅在明确 `disabled == false` 时删除 `owned`；`main.js` 仅同版本 `page` 翻页复用 `deck`；`scroll.js` 新增 `disposeSplit()` 释放前取消防抖回调；`todos.js` + `todo_store.js` 读失败停写、历史移回防复活已彻删卡片、编辑/删除按 `id`/`sent`/`text` 基准冲突停写。
-  - **全量验证**：全仓库所有代码文件均 `<= 20,000` B（`git diff --check` 通过）；`bash tests/run.sh`（263 symbols / 47 files、全部 32 项 `.cjs`、10 项 Python、Swift `test_lid.py` 与 `install_check.py`）100% 通过；`herdr-app check mods/studio` 与 `mods/studio-home` 通过；6 个 Swift 工具 `-O` 零警告。
+- **2026-12-25 21:41:45 +08:00** 两轮审查（review-fixes、t2z）修复路径与符号链接检查、镜像缓存时间戳、Git 切换与建树失败清理、休眠身份和启动器回滚、网页截图代次、合盖保护归属、分屏与待办同步冲突。详见 06ac49a、tests/todos_sync.cjs。全量测试、模块检查和 Swift 编译通过。
 
 - **2026-12-25 21:09:22 +08:00** 三种主 Agent 均可派发和复用三种 Herdr helper。改动在 ../ferret/docs/skills/herdr-helper/scripts/launch.py:103，Studio 代码未改。已同步安装包和共享技能，t2s 只读预检通过，测试及备份见 ../ferret/HANDOFF.md。
 

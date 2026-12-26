@@ -154,7 +154,7 @@ export function terminalHeader(sleeping=false) {
   }
   const name=p?.program?.name||p?.app||"终端";
   const state=sleeping?"":stateLabel(p?.status);
-  const siblings=sleeping && p?all.filter(x=>x.tab===p.tab):[];
+  const siblings=p?all.filter(x=>x.tab===p.tab):[];
   const next=siblings.length>1?siblings[(siblings.indexOf(p)+1)%siblings.length]:null;
   return header().child(programIcon(p?.program,17,t.accent))
     .child(div().flex_none().font_semibold().child(name))

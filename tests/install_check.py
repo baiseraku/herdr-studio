@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(dir='.cache') as tmp:
         assert png.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
         assert png.read_bytes()==(install.BUILD/png.name).read_bytes()
     assert original.read_text()=='{"children":[]}'
-    for name in ('reply.js', 'reply_files.py', 'reply_stat.py', 'runtime/reply.py'):
+    for name in ('chat.js', 'chat_mode.js', 'runtime/chat.py', 'reply.js', 'reply_files.py', 'reply_stat.py', 'runtime/reply.py'):
         assert (root/'mods/studio'/name).read_bytes()==(Path('mods/studio')/name).read_bytes()
     for name in ('main.js','mod.json'):
         assert (root/'mods/studio-home'/name).read_bytes()==(Path('mods/studio-home')/name).read_bytes()

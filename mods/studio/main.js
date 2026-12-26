@@ -1,3 +1,4 @@
+import { initChat, chatPage, closeChat } from "./chat.js";
 import { initWorkspaceMenu, workspaceMenu } from "./workspace_menu.js";
 import { observeBranches, startCollection } from "./agent_branch.js";
 import { initTodos } from "./todos.js";
@@ -39,6 +40,7 @@ const sameBox=(a,b)=>a?.width===b.width && a?.height===b.height && a?.top===b.to
 
 export default class Studio extends View {
   init(_,cx) {
+    if(props()?.part==="chat-page") return initChat(this,cx);
     if(props()?.part==="workspace-menu") return initWorkspaceMenu(this,props(),cx);
     if(props()?.part==="sessions") {
       this.workspaceScroll=ScrollHandle.new();
@@ -247,6 +249,7 @@ export default class Studio extends View {
   close() {
     if(this.s) this.s.drag=null;
     this.closed=true;
+    if(this.chat) closeChat(this);
     if(this.move) stopMotion(this);
     if(this.todoDrag?.token && shared("studio.todoGesture")?.token===this.todoDrag.token)
       setShared("studio.todoGesture",null);
@@ -290,6 +293,7 @@ export default class Studio extends View {
     if(props()?.part==="controls") return popupFrame(controls(this));
     if(props()?.part==="launch") return popupFrame(launchMenu(this));
     if(props()?.part==="terminal-rail") return rail(this,true);
+    if(props()?.part==="chat-page") return chatPage(this,cx);
     if(props()?.part==="sleep-page") return sleepPage(theme());
     if(props()?.part==="terminal-title") {
       const bar=terminalHeader(syncSleepPage(this,cx)).id("studio-terminal-header");

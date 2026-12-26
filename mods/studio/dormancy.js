@@ -2,6 +2,7 @@ import { agents, appHome, checking, exec, focused, layout, notify, panes, run, s
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { action, icon } from "./ui.js";
+import { chatTarget } from "./chat_mode.js";
 import { states } from "./sessions.js";
 
 const bridge=()=>appHome()+"/mods/studio/runtime/dormancy.py";
@@ -49,6 +50,7 @@ function snapshot() {
   const reports=new Map(agents().map(a=>[a.address,a]));
   const protectedIds=shared(draftKey);
   const edits=new Set(Array.isArray(protectedIds)?protectedIds:[]);
+  const drafts=shared("studio.chatDrafts")||{};
   const items=shared(indexKey)||{};
   const rows=[];
   for(const pane of panes()) {
@@ -60,6 +62,7 @@ function snapshot() {
     const pinned=!!a?.pinned;
     const active=visible.has(pane.tab);
     const idle=!!item && !item.sleeping && !active && !pinned && !children.has(id) && !edits.has(id)
+      && !Object.values(drafts).some(d=>d.until>Date.now() && d.keys?.includes(keyOf(id,k.created_ms)))
       && supported && ["idle","done"].includes(a.status) && ["idle","done"].includes(pane.status);
     rows.push({id,pane:pane.pane,created:k.created_ms,key:keyOf(id,k.created_ms),active,idle,pinned,
       since:a?.since,turn:k.turn,sleeping:!!item?.sleeping,managed:!!item});
@@ -183,22 +186,22 @@ function sleepingPane() {
   return snapshot().find(r=>r.sleeping && r.active && r.id===f.terminal && r.pane===f.pane);
 }
 
-// The title remains mounted for both stack children. Reconcile saved layout
+// The title remains mounted for all stack children. Reconcile saved layout
 // clicks too, so a reload on a different tab cannot strand the sleep page.
 export function syncSleepPage(view,cx) {
-  const sleeping=!!sleepingPane();
   const area=layout()?.children?.find(n=>n.id==="workspace");
   const main=area?.children.find(n=>n.id==="main");
   const stack=main?.children.find(n=>n.id==="session-body");
-  const child=sleeping?"sleep-page":"terminal";
+  const selected=()=>sleepingPane()?"sleep-page":chatTarget()?.gui?"chat-page":"terminal";
+  const child=selected();
   if(stack && stack.active!==child && !view.switchingPage) {
     view.switchingPage=true;
     cx.spawn(async()=>{
       view.switchingPage=false;
-      if(!view.closed && sleeping===!!sleepingPane()) run("layout.select",{stack:stack.id,child});
+      if(!view.closed) run("layout.select",{stack:stack.id,child:selected()});
     });
   }
-  return sleeping;
+  return child==="sleep-page";
 }
 
 export function sleepPage(t) {

@@ -1,3 +1,4 @@
+import { chatSwitch } from "./chat_mode.js";
 import { frameTheme } from "./frame.js";
 import { branchButton, startGit } from "./branch_status.js";
 import { serviceState, lidActive, watchLid } from "./services.js";
@@ -53,5 +54,7 @@ export function status(view) {
     .child(control(view,t,"task-awake","防休眠",awake,lid||holding||tunnel?t.done:t.dim,
       "远程防休眠 · "+(tunnel?"生效":"未生效")+"\n任务防休眠 · "+(holding?"生效":task==="waiting"?"等待任务":"未运行")+"\n合盖不休眠 · "+(lid?"仅本次":"已关闭")+"\n点击管理防休眠"))
     .child(div().flex_1().min_w(0))
+    .child(chatSwitch(view,t))
+    .child(div().w(10).flex_none())
     .child(branchButton(view,statusItem("git-branch"),t));
 }

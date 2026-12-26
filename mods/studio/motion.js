@@ -1,3 +1,4 @@
+import { chatTarget, chooseChat } from "./chat_mode.js";
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { checking, layout, layoutOptions, nextCommand, run, settings, shared, setShared, theme, window as host } from "herdr";
@@ -157,6 +158,10 @@ export function startMotion(view,cx) {
     while(!view.closed) {
       const command=await nextCommand();
       if(view.closed) break;
+      if(command==="toggle-chat") {
+        const target=chatTarget();
+        if(target) {chooseChat(target,!target.gui);adapt(view,cx,"terminal");}
+      }
       if(command==="add-workspace") cx.spawn(()=>addWorkspace(view));
       if(command==="preview") adapt(view,cx,"toggle");
       if(command==="open-preview") adapt(view,cx,"preview");

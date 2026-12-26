@@ -3,6 +3,7 @@
   "title":"Studio",
   "link_handlers":[{"kind":"file","pattern":".+"}],
   "palette":[
+    {"title":"Studio · 切换 GUI / TUI","command":"studio.toggle-chat"},
     {"title":"Studio · 三栏工作台","command":"layout.switch","args":{"name":"studio"}},
     {"title":"Studio · 添加工作区","command":"studio.add-workspace"},
     {"title":"Studio · 显示或隐藏预览","command":"studio.preview"},

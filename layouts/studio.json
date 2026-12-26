@@ -180,6 +180,15 @@
                   "min": 90
                 },
                 {
+                  "id": "chat-page",
+                  "type": "block",
+                  "background": "surface",
+                  "content": {
+                    "mod": "studio",
+                    "props": { "part": "chat-page" }
+                  }
+                },
+                {
                   "id": "sleep-page",
                   "type": "block",
                   "background": "surface",
