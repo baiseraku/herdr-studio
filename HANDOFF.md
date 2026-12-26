@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 14:19:59 +08:00**
+最后更新 **2026-12-26 14:21:31 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:21:31 +08:00** 本地 main 已从 9dc602b 快进到功能提交 9fbfc99，从 main 热安装完成，未推送。接手运行 `git status -sb && git log -2 --oneline main && herdr-app status`。安装更新 18 个文件，原文件备份在 `~/.config/herdr-app/backups/studio-install-3058e57c9e594b40b4c1fa724b2260bd`。462 个安装文件逐字节比对一致，5 个工具可执行，安装版 studio、studio-home、studio-menu 均通过 `herdr-app check`。安装前后同为 Studio 布局、7 个工作区、10 个标签、3 个终端，焦点未变，无窗口错误。远程行为已做隔离回归，尚未连接实际服务器做端到端验证。
 
 - **2026-12-26 14:19:59 +08:00** 准备合入本地 main 并热安装。接手执行 `git status -sb && git worktree list`。feat/多媒体预览 与 main 同在 9dc602b，main 工作树干净，运行中 Studio 的已跟踪模块文件与 main 一致。计划快进，保持当前窗口和终端，不推送。
 
