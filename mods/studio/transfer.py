@@ -120,7 +120,7 @@ def ferret(op, source, target, context):
     confirmed(reply["output"])
 
 
-def native(op, source, target, machine):
+def native(op, source, target, machine, preview_root=None, limit=HC_LIMIT):
     if (not isinstance(machine, str) or not machine or machine.startswith("-")
             or any(c.isspace() or ord(c) < 32 for c in machine)):
         raise TransferError("目标机器名称无效")
@@ -132,7 +132,9 @@ def native(op, source, target, machine):
     if op == "download":
         if private_absolute_path(source):
             raise TransferError("不下载敏感文件")
-        args = {"source": str(source), "limit": HC_LIMIT}
+        args = {"source": str(source), "limit": min(limit, HC_LIMIT)}
+        if preview_root is not None:
+            args["previewRoot"] = str(preview_root)
         data = b""
     else:
         if private_absolute_path(target):
@@ -167,7 +169,8 @@ def transfer(op, src, dst, context):
             raise TransferError("请重新选择本地目录")
         publish(target.parent.resolve(strict=True), target.name, chunks(source))
     elif context.get("on"):
-        native(op, source, target, context["on"])
+        native(op, source, target, context["on"], context.get("previewRoot"),
+               context.get("previewLimit", HC_LIMIT))
     elif context.get("id") and context.get("binding"):
         ferret(op, source, target, context)
     else:

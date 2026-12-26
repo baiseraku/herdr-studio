@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { Editor, h_flex, v_flex } from "gpui-base";
 import { readTextFile, writeTextFile, focused, panes, notify, run, theme, settings } from "herdr";
 import { action, header } from "./ui.js";
-import { nameOf, createEditor } from "./preview.js";
+import { nameOf, createEditor, replyText } from "./preview.js";
 
 const markdown=p=>/\.(md|markdown)$/i.test(p);
 const warn=title=>notify({title,level:"warning"});
@@ -78,7 +78,10 @@ export function checkDisk(s,cx,force=true) {
   const serial=++s.serial;
   cx.spawn(async cx=>{
     let text;
-    try { text=s.remote?await remoteText(s,force):await readTextFile(s.path); } catch { text=null; }
+    try {
+      text=s.remote?await remoteText(s,force):
+        s.replyRoot?await replyText(s.path,s.replyRoot):await readTextFile(s.path);
+    } catch { text=null; }
     if(s.serial!==serial || d!==s.draft || d.saving) return;
     d.checking=false;
     refreshDirty(d);

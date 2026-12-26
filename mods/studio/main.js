@@ -30,6 +30,7 @@ import { sidebar, brand, terminalHeader, watchInbox } from "./side.js";
 import { live, syncWeb, previewInset } from "./web.js";
 import { props } from "herdr";
 import { watchPreview } from "./preview_watch.js";
+import { watchReply } from "./reply.js";
 import { prepareEditor, previewText, read, display, rich } from "./preview.js";
 
 const sameBox=(a,b)=>a?.width===b.width && a?.height===b.height && a?.top===b.top;
@@ -220,7 +221,7 @@ export default class Studio extends View {
         }
         const page=s.page;
         const deck=mode==="page" && !s.error && s.data?.deckSource===path?s.data.deck:null;
-        const data=await read(path,s.on,page,s.raw,s.diff,deck);
+        const data=await read(path,s.on,page,s.raw,s.diff,deck,s.replyRoot);
         if(this.closed || serial!==s.serial) return;
         if(data.deck) data.deckSource=path;
         if(s.diff && s.editor && data.notice) {s.editor.release();s.editor=null;}
@@ -311,6 +312,7 @@ export default class Studio extends View {
     if(props()?.part==="sessions") return sidebar(this,cx);
     if(checking()) return div();
     this.select(cx);
+    watchReply(this,cx);
     protectEdits(this,cx);
     const bar=draftBar(this,checkDisk);
     const documents=documentStrip(this);
@@ -363,7 +365,10 @@ export default class Studio extends View {
       .child(transferBar(this) || h_flex().h(42).flex_none().border_t(1).border_color(t.border).px(this.width<340?4:12).gap(this.width<340?2:6).items_center().id("preview-tools").overflow_x_scroll()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.browse?
           (s.remote?(s.listing?"正在连接远程目录…":(s.mirror.writable?"可拖入上传 · ":"远程只读 · ")+s.mirror.name):s.on?"可拖入上传":s.detectError?"镜像识别失败，点刷新重试":"可拖入文件"):
-          (s.data?.file && !s.error ? (s.remote?"远程 · ":"")+"双击居中" : (s.remote?(s.loading?"正在读取远程文件":editable(s)?"远程":"远程只读"):live(s)?"网页实时预览":"自动刷新")+" · "+(s.updated||"读取中")+(s.data?.cut?" · 已截断":""))))
+          (s.data?.file && !s.error ? (s.remote || s.on?"远程 · ":"")+"双击居中" :
+            (s.remote?(s.loading?"正在读取远程文件":editable(s)?"远程":"远程只读"):
+              s.on && /\.xlsx$/i.test(s.path)?"远程只读":live(s)?"网页实时预览":"自动刷新")+
+            " · "+(s.updated||"读取中")+(s.data?.cut?" · 已截断":""))))
         .when(remoteFile(s) && !s.browse,x=>x.child(action("download","download",
           showLabels?"另存到本地":"","另存到本地",cx=>saveAs(this,s.path,cx))))
         .when(!s.remote && !s.browse && (s.diff || live(s) || s.data?.text!==undefined || (s.data?.rows && /\.(csv|tsv)$/i.test(s.path)) || s.error),x=>x

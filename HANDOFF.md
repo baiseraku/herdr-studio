@@ -1,8 +1,35 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 13:39:31 +08:00**
+最后更新 **2026-12-26 14:19:59 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:19:59 +08:00** 准备合入本地 main 并热安装。接手执行 `git status -sb && git worktree list`。feat/多媒体预览 与 main 同在 9dc602b，main 工作树干净，运行中 Studio 的已跟踪模块文件与 main 一致。计划快进，保持当前窗口和终端，不推送。
+
+- **2026-12-26 14:17:56 +08:00** 收尾。当前代码通过 `bash tests/run.sh`、两个 Herdr 模块检查、隔离安装和回滚、`git diff --check`。改动代码最大 17,696 字节。工作树未提交、未推送或热装。接手运行 `git status -sb`，核对 7 个新增文件。远程仅使用本地模拟，真实远端和实际 CLI 布局待验证。重点检查带空格的链接、只读镜像、临时断线后重试及子终端。原生远程仍须终端显示路径。
+
+- **2026-12-26 14:17:12 +08:00** t43 的 6 项审查意见已在 feat/多媒体预览 工作树修复。接手先运行 `git status -sb && git diff --check`。自动标签的 replyRoot 在点击后保留。transfer_io.py 按目录描述符逐层打开，本机和原生远程从已验证的内容预览和刷新。reply_files.py 限制远程带空格的路径边界，修正 URL 和中文标点；runtime/reply.py 检查截屏和输入区域并复用不依赖休眠资格的进程匹配。reply.js 查询失败最多重试两次。见 [文件预览](README.md#文件预览)。
+  - 首轮完整回归 log/reply-fixes.log 已通过。新增无独立窗格的子终端、结构化新轮次和手动远程快照校验后，最终复跑通过，见 log/reply-fixes-final.log。安全用例见 tests/test_remote_reply.py。
+
+- **2026-12-26 14:10:57 +08:00** 独立审查已完成，`hc read --lines 40 t43` 核对 Codex helper 结论。建议先修复两项高风险再合并。以下位置均在 mods/studio/。本轮仅更新交接，无代码修改或热装。
+  - 高风险。reply_files.py:39–46 将普通正文拼入远程路径，Ferret list 和 hc exec 都可能带出文字。远程只接受边界明确的含空格路径。reply_stat.py:9–20 扫描后的父目录替换会绕过原生远程实际读取的目录限制，见 mirror.py:173–187、transfer_io.py:21–22。读取时需要从工作区根逐段拒绝符号链接，复核本地刷新，并补隔离测试。
+  - 中风险。runtime/reply.py:68–90 截屏混入上一轮或草稿，:136 复用 runtime/dormancy.py:57 排除了有 parent 的子终端。reply.js:46–52 失败也记为已处理。低风险。reply_files.py:21,32–46 URL 逗号后误识别，紧邻中文、全角标点漏报。主会话复核路径候选和旧轮残留。helper 的 8 项 Python 测试、4 组 JS 测试和导入检查通过，未接真实远端。接手先用 `python3 -B tests/test_remote_reply.py` 补跑远程回归，确认查询不含正文、读取不能越界。
+
+- **2026-12-26 14:08:04 +08:00** 已用 herdr-helper 启动独立 Codex 审查 review-reply-files（t43，sent、started、logged 已确认）。范围为 `git status -sb` 中的自动预览改动及新增文件，保持只读。接手在任务结束后用 `hc read --lines 40 t43` 核对结论。
+
+- **2026-12-26 14:06:24 +08:00** 对话自动预览已覆盖 Ferret 镜像和 Herdr 原生远程，更新了 [使用说明](README.md#文件预览)。当前 feat/多媒体预览 工作树未提交、合并、推送或热装。接手运行 `git status -sb && git diff --check`，注意新增的 mods/studio/reply_stat.py 和 tests/test_remote_reply.py。
+  - Ferret 按绑定和 cache 子目录解析链接，最多查 8 个远程目录，选中后才读取文件。原生远程通过 hc get/read 复核会话并读取可见路径，hc exec 调用远端 Python 3 批量校验，二进制预览按需取快照，翻页复用。同一文件再次被提及且仍处于自动预览时会刷新。原生远程无法还原仅显示标题的隐藏链接。
+  - `bash tests/run.sh` 全部通过（log/reply-remote-full.log）。调整同文件刷新、超时与提示后重新通过两个 herdr-app check、导入检查、reply、slides、preview_watch、本地和远程 Python 用例、隔离安装及回滚。修改代码最大 17,684 字节。远程使用本地模拟，未连接真实服务器。实机验证时用镜像内缓存与远端同名但内容不同的 PDF 对照，并检查原生远程输出路径后中栏的远程标签、翻页与刷新。
+
+- **2026-12-26 14:01:49 +08:00** 继续扩展对话文件到 Ferret 镜像及 Herdr 原生远程。镜像复用 mirror.py 的绑定校验、目录列表和只读快照，原生远程按机器读取终端屏幕并批量校验路径，补齐图片、PDF 等按需快照。接手从 `git status -sb` 和 mods/studio/reply.js 开始。
+
+- **2026-12-26 13:59:43 +08:00** feat/多媒体预览 工作树收尾，未提交、合并、推送或热装。接手执行 `git status -sb && git diff --check`，注意新增 reply.js、reply_files.py、runtime/reply.py 和两份测试。最终 `bash tests/run.sh` 通过（log/reply-final.log，268 个导入符号、49 个 JS 文件、隔离安装及回滚），`herdr-app check mods/studio && herdr-app check mods/studio-home` 通过。修改和新增的代码最大 17,589 字节。
+  - `python3 -B .cache/reply-integration.py` 用真实 Herdr Core 的临时终端、模拟的三种 CLI 输出及隔离会话数据测试 Python 入口。agy 的纯路径、Codex JSONL 和 mcode SQLite 中蓝字背后的编码路径均指向同一份中文带空格文件，见 log/reply-integration.log。标签顺序、草稿保护、过期响应与关闭去重由 tests/reply.cjs 验证。待实窗验证时，先保存草稿并确认其他并行分支的安装状态，安装目标版本后检查三种真实对话回复结束时中栏出现对应标签、手动选中的文件不被替换。
+
+- **2026-12-26 13:58:50 +08:00** 本地对话自动预览接入完成。接手先跑 `node tests/reply.cjs && /usr/bin/python3 -B tests/test_reply_files.py`。mods/studio/reply.js 以当前终端和回合状态触发，runtime/reply.py 复核地址、创建时间、目录及受管进程，reply_files.py 验证路径，documents.js 将文件放入已有标签栏。每轮最多 8 个，保留最近 12 个自动标签，编辑和传输受保护。自动 HTML 为静态，手动打开和 ⌘ 点击保留。当前仅非镜像的本机对话，agy 及未取得原文时只读当前屏幕，避免历史读取向 TUI 发送滚动。见 [使用说明](README.md#文件预览)。
+  - 首轮完整测试在沙箱内被休眠进程校验拦住 3 项，沙箱外全部通过（log/reply-full.log）。真实 Core 试验用 .cache/reply-smoke.py 启动自退的模拟 agy 终端，验证 terminal.read 及实际 Python 入口解析项目内 README.md。未改运行中的安装。
+
+- **2026-12-26 13:51:27 +08:00** 在 feat/多媒体预览（9dc602b）实现对话文件自动预览。现有 mods/studio/link.js 只处理手动点击。计划复用 runtime/dormancy.py 的终端身份匹配，对 Codex 和 mcode 读取对应回复的原始链接，对直接输出的地址使用 Herdr Core 的 terminal.read。接手从 `git status -sb` 和 mods/studio/documents.js 开始。尚未安装。
 
 - **2026-12-26 13:39:31 +08:00** 本地 main 从 aa89aa8 快进至 0fe85be（含 06ac49a、e8d0438），热安装完成，未推送。以相同提交的修复工作树运行 install.install()，更新 7 个模块文件，458 个安装文件和 5 个工具的执行权限核验通过。studio、studio-home、studio-menu 加载通过，7 个工作区、9 个标签、2 个终端及焦点一致，窗口零错误。备份在 ~/.config/herdr-app/backups/studio-install-e9b0e8e17cc341f6895bb27624754139。原 main 交接记录已整合并另存 stash 32969a0。接手运行 `git status -sb && git log -4 --oneline main`。
 
@@ -26,13 +53,7 @@
 - **2026-12-25 22:05:06 +08:00** `fix/bug修复和优化` 的 94 个文件已本地提交为 `06ac49a`，随后运行 `python3 install.py` 完成安装，未合并或推送。接手运行 `git status -sb && herdr-app status`。
   - `bash tests/run.sh`、源码 Studio 和 studio-home 检查通过。安装后逐字节核对 457 个文件一致，5 个工具可执行；安装版 studio、studio-home 和 studio-menu 的 `herdr-app check` 均通过。Studio 布局、7 个工作区、12 个标签、5 个终端及焦点未变，errors 为空。58 个旧文件备份于 `~/.config/herdr-app/backups/studio-install-d6576174d86b4793a44e7d1190575a7a/`。
 
-- **2026-12-25 21:41:45 +08:00** 分支 `fix/bug修复和优化` 已完成两轮独立只读审查（`review-fixes` / `t2z`，`GPT-6.3-Astra medium`）后的全部高/中风险问题修复与回归验证，尚未热装与提交。`t2z` 当前空闲（因 Ferret 账号「etway」剩余 9% 低额提醒，已暂停继续派发，待用户切号后按需三审）。接手运行 `bash tests/run.sh && herdr-app check mods/studio && herdr-app check mods/studio-home`。
-  - **独立审查修复加固**（新增 [mods/studio/todo_store.js](mods/studio/todo_store.js) 与 [tests/todos_sync.cjs](tests/todos_sync.cjs)）：
-    - 安全边界：`private_names.py` 仅豁免非叶子 `.github`、`.cache` 及精确匹配 `.{name}.studio-{32hex}` 的工作树目录（仍拦 `.config`/`.codex`/`.ssh` 及含敏感词段工作树名）；`transfer_io.py`/`commit_text.py` 恢复对 `root` 的 `O_NOFOLLOW`；`mirror.py` 缓存命中改写独立 `.seen` 标记不再触碰快照 `mtime`/`ctime`（避免失效 `slides.py`/`Render.swift` 缓存），`list`/`get`/`refresh` 免额外 `detect`。
-    - Git 与工作树：`git.js` 探测读取异常清除缓存并回退 `mirrorGit()`，`switchBranch()` 写前绕过负缓存强制复核，`dirty()` 合并为单次 `git status`；`agent_branch.py` 建树失败不再 `--force`/`rmtree`/全仓 `prune`，无论 `added` 真假均核验新建分支所有权与目标 OID 后再安全 `branch -d`，失败或 OID 变动时保留并明确报告。
-    - Runtime 引擎：`launcher_ops.py` 条件写盘与首次回滚统一校验 `generation` + `launcherPid` + 预期 `sessionId`，写盘失败保留 `_stop_pending` 退避重试；`launcher.py` 退出 `finally` 改为 `remove_owned_instance()` 按 `launcherPid` 条件删除；`stop_for_switch()` 先校验恢复参数再停进程；`history.py` `codex_safe_args()` 正确解析 `resume` 子命令后选项并对未知选项 fail-closed 返回 `None`；`dormancy.py` `tools_only` 严格按白名单拒绝附着式内联参数。
-    - Swift 与 UI：`Web.swift` 引入 `navigationGeneration`/`loadedGeneration` 代次，校验 `scrollTo` 无错才放行截图并在 `takeSnapshot` 完成回调复核代次防旧图覆盖；`Render.swift` 缓存键补入版本号 `v2`、`st_dev`/`st_ino`、纳秒 `mtime`/`ctime`；`Lid.swift` 的 `stop` 与 `restore` 均仅在明确 `disabled == false` 时删除 `owned`；`main.js` 仅同版本 `page` 翻页复用 `deck`；`scroll.js` 新增 `disposeSplit()` 释放前取消防抖回调；`todos.js` + `todo_store.js` 读失败停写、历史移回防复活已彻删卡片、编辑/删除按 `id`/`sent`/`text` 基准冲突停写。
-  - **全量验证**：全仓库所有代码文件均 `<= 20,000` B（`git diff --check` 通过）；`bash tests/run.sh`（263 symbols / 47 files、全部 32 项 `.cjs`、10 项 Python、Swift `test_lid.py` 与 `install_check.py`）100% 通过；`herdr-app check mods/studio` 与 `mods/studio-home` 通过；6 个 Swift 工具 `-O` 零警告。
+- **2026-12-25 21:41:45 +08:00** t2z 两轮审查后的修复已通过全量回归、模块检查、Swift 优化编译，后续提交为 06ac49a。涵盖私有路径和 O_NOFOLLOW 校验、镜像缓存、Git 分支与工作树所有权校验、runtime 实例归属与切号恢复、网页与幻灯片缓存隔离、合盖保护和待办冲突。见 mods/studio/private_names.py、transfer_io.py、mirror.py、agent_branch.py、runtime/launcher_ops.py、todo_store.js、tests/todos_sync.cjs。
 
 - **2026-12-25 21:09:22 +08:00** 三种主 Agent 均可派发和复用三种 Herdr helper。改动在 ../ferret/docs/skills/herdr-helper/scripts/launch.py:103，Studio 代码未改。已同步安装包和共享技能，t2s 只读预检通过，测试及备份见 ../ferret/HANDOFF.md。
 
@@ -40,39 +61,8 @@
 
 - **2026-12-25 20:17:06 +08:00** main 已推送至 aa89aa8。工作区排序（e434421）和 feat/分支功能优化（2a739c9）均已合入 origin/main，已删除两个本地分支及工作树。运行 `git branch -a && git worktree list` 核对。Studio 的工作树登记已清空，关闭历史仍在。项目 .cache/ 已清空，旧记录中的缓存截图已清除。分支日志见 log/closed-branches/ 下对应提交短号。
 
-- **2026-12-25 20:14:16 +08:00** 本次仅推送 main 到 origin/main，含 4281465 之后到 2a739c9 的 4 个提交及本条记录。推送前远端为 4281465，差异检查通过。接手运行 `git status -sb` 核对同步状态。
+- **2026-12-25 17:26:56 至 20:14:16 +08:00** 已合并工作区命名、置顶、排序与动效（e434421）及 Git 管理双页签、关闭重开与行高亮（2a739c9）。保留分支和含忽略文件的目录，不提供删除或迁移。见 [SLEEP.md](SLEEP.md)、tests/workspace_order.cjs、tests/branch_menu.cjs，旧日志 log/workspace-motion-full.log 与 log/close-only.log。原实窗与模拟验证已通过，缓存已清除。工作区启动按机器、目录与新 ID 匹配，排序仅存在 Studio，原生自定义名优先。旧安装备份目录后缀为 90997089ae264ec491d72c3be6f8f9e4、b7d7c474735d41079bdb084d981262d3、f0496f15332642f2b6fae0638f1a7fc5、5690bc41088942b6b7609dd0f53f7f9e、59c39347b31046899c35f90ca4d4d9a4。
 
-- **2026-12-25 20:13:02 +08:00** 本次交付从 `5917561` 快进合并分支行高亮修复到本地 main，保留功能分支，不推送。提交前复测下列 5 项通过。接手运行 `git log -1 --oneline main` 核对提交。
-
-- **2026-12-25 20:12:07 +08:00** `5917561` 已快进合入本地 main。之后在 feat/分支功能优化 修整 Git 管理分支行，已热更新。接手运行 `node tests/branch_menu.cjs`。branch_ui.js 整行绘制悬停或选中底色，当前行保留强调色短线，操作按钮独立响应。branches.js 同步行距和组标题对齐。
-  - 导入、分支菜单、Agent 分支、状态栏和切换测试通过。隔离窗口用模拟悬停数据检查浅深色布局，见 .cache/highlight-final-{light,dark}/ 的 branches.png 和 closed.png。源码和安装版 herdr-app check 通过，更新并比对 2 个模块，7 个工作区、9 个标签、2 个终端及焦点未变，errors 为空。备份 ~/.config/herdr-app/backups/studio-install-59c39347b31046899c35f90ca4d4d9a4。
-
-- **2026-12-25 20:06:32 +08:00** 本次交付将 `feat/分支功能优化` 从共同基线 `dff36ae` 快进合并到本地 `main`，保留功能分支，不推送。接手运行 `git merge-base --is-ancestor feat/分支功能优化 main` 核对合并，退出码 0 表示已包含。提交前复测导入、Git 菜单、Agent 独立工作树、状态栏及分支切换，全部通过。
-
-- **2026-12-25 20:04:43 +08:00** feat/分支功能优化 已按最新要求热更新。右下角 Git 管理保留双页签、[关闭和重新打开](SLEEP.md#关闭分支与保留对话)，删除和合并由用户另行安排 Agent 处理。撤下删除入口、删除引用逻辑和会话迁移，保留原有自动回收干净工作目录的规则。「工作区排序」仍关闭，Git 分支和含忽略文件的目录均保留。
-  - 接手运行 `node tests/branch_menu.cjs && node tests/agent_branches.cjs && node tests/status_bar.cjs`。全部 JS 测试通过（log/close-only.log），临时 Git 仓库和模拟点击验证关闭及恢复不改分支和文件。5 项休眠测试、源码和安装版 herdr-app check 通过。热装 11 个模块，核对 14 个，旧版 3 个专用模块已备份后移除。7 个工作区、9 个标签、2 个终端及焦点未变，errors 为空。备份 ~/.config/herdr-app/backups/studio-install-5690bc41088942b6b7609dd0f53f7f9e。
-
-- **2026-12-25 19:47:10 至 19:58:32 +08:00** 右下角 Git 管理取代侧栏合并入口，加入分支关闭、独立列表和搜索。旧版还提供本地删除与对话迁移，已撤下。旧版实窗和回归记录见 .cache/git-sample-dark/、log/merged-full.log，备份 ~/.config/herdr-app/backups/studio-install-f0496f15332642f2b6fae0638f1a7fc5。
-
-- **2026-12-25 19:21:37 +08:00** 本地 main 已从 4281465 快进到 e434421，未推送。工作区命名、置顶、排序及卡片动效已合并，合并前后导入、排序、工作区、侧栏、新建和收件箱测试均通过。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。
-
-- **2026-12-25 18:56:39 +08:00** 已热更新工作区排序动效，未提交。接手运行 `node tests/workspace_order.cjs`。`mods/studio/workspace_motion.js` 按固定标题位置预览，松手提交，右键移动和置顶复用原生过渡。示例窗口分帧见 .cache/workspace-motion/final/sheet.png，手势由模拟测试覆盖。临时副本全测通过（log/workspace-motion-full.log），源码及安装版 herdr-app check 通过。4 个文件一致，运行窗口 errors 为空，顺序、标签、终端及焦点未变。备份 ~/.config/herdr-app/backups/studio-install-b7d7c474735d41079bdb084d981262d3。
-
-- **2026-12-25 18:53:40 +08:00** 「工作区排序」增加卡片抬起、相邻工作区让位及菜单排序过渡。接手运行 `node tests/workspace_order.cjs && node tests/sidebar.cjs`。已通过拖动、缩放、滚动、取消与菜单模拟测试，独立 Herdr 窗口用示例数据采帧，见 .cache/workspace-motion/first/。尚未热装动效。
-
-- **2026-12-25 17:37:24 +08:00** 分支「工作区排序」已完成并热更新，本次未提交、合并或推送。接手执行 `node tests/workspace_order.cjs && node tests/workspaces.cjs`。操作见 [界面操作](README.md#界面操作)。
-  - 完整 `bash tests/run.sh` 在普通临时目录的同版源码副本通过，见 log/workspace-full.log（.cache/test_snapshot.py）。直接在隐藏工作树下跑会触发传输测试的敏感路径规则。源码及安装版 Studio、studio-home 的 herdr-app check 通过，status 的 errors 为空。
-  - 通过 install.deploy 仅更新 6 个模块，已逐一比对，备份 ~/.config/herdr-app/backups/studio-install-90997089ae264ec491d72c3be6f8f9e4。安装前后 7 个工作区、9 个标签、2 个终端和焦点一致。实窗 .cache/workspace-sidebar.png 确认侧栏和进行中都显示 herdr-studio。拖放、菜单重命名、跨机器排序及首次启动衔接使用模拟测试，未改动用户的顺序和命名。
-
-- **2026-12-25 17:35:02 +08:00** 已实现文件夹默认名、重命名与恢复、组内拖动和常用置顶。接手运行 `node tests/workspace_order.cjs`。Studio 通过 workspaceRoots.titleFolder 保存原始文件夹，原生 named 优先，workspaceOrder 保存本机顺序，含待启动项和暂时离线的机器。原生 space.move 不能跨机器，故仅调整 Studio。新工作区首次启动时以新 ID、机器和准确启动目录匹配，保留选择的文件夹与排序。
-  - 专项测试、源码两个模块和 .cache/ws-ui 示例界面 herdr-app check 已通过。隐藏工作树的绝对路径触发 tests/test_transfer.py 的敏感目录保护，沙箱还限制进程检查。完整测试在普通临时目录中的源码副本重跑，见 log/workspace-full.log。
-
-- **2026-12-25 17:26:56 +08:00** 分支「工作区排序」基于 4281465。已确认侧栏直接拼接待启动和原生列表，未提供排序。workspaces.js 在有 cwd 时将原生动态标题写入 workspaceRoots，当前分支对话的目录已映射回原仓库，但名称仍显示临时目录。计划单独保存标题来源和 Studio 侧栏顺序，保留原生自定义名与启动路径选择。接手运行 `node tests/workspaces.cjs`。
-
-- **2026-12-25 12:12:00 至 17:19:11 +08:00**（已合并压缩的早期交付记录）：
-  - **16:44:42 至 17:19:11**：移除旧工作树入口后实现按分支隔离 Agent 新对话与同分支共享目录（`mods/studio/agent_branch.js`、`agent_branch.py`），校验 Git 元数据并每分钟回收已并入主分支且干净无占用的 Studio 工作目录，实测中文分支 `侧栏优化`、`功能/侧栏优化` 通过，合入 `main`（3402e9b → 4281465）并热装。日志：`log/branch-only-tests.log`、`log/agent-branch-tests.log`、`log/shared-branch-tests.log`。
-  - **12:12:00 至 15:24:11**：完成待办卡片改造与阴影/横滑/展开修复（`mods/studio/todos.js`、`todo_motion.js`、`todo_drop.js`、`layouts/studio.json`），支持右侧叠放、横向翻卡、逐张展开、侧边抛飞删除与 7 天历史归档自动清理，合入 `main`（2deab0e → 53c6d7c）并热装。验证：`node tests/todos.cjs`、日志 `log/todo-{stack,horizontal,flow,edge-full}-tests.log`、截图 `.cache/todo-stack/`。
-
-- **2026-12-25 12:12:00 +08:00** feat/todo-cards 基于 f4a5092 完成待办卡堆、展开动画、长文本预览、拖放与 7 天历史。实现见 mods/studio/ 下 todo_motion.js、side.js、todos.js、todo_drop.js。说明见 TODOS.md，测试见 tests/todos.cjs。后续调整见上方记录。
+- **2026-12-25 12:12:00 至 17:19:11 +08:00** 待办卡堆、拖放、长文本、7 天归档实现及验证（2deab0e → 53c6d7c）见 TODOS.md、tests/todos.cjs 和 log/todo-{stack,horizontal,flow,edge-full}-tests.log。每 Agent 独立 Git 工作树、共享分支及无占用干净目录回收（3402e9b → 4281465）见 mods/studio/agent_branch.js、agent_branch.py 和 log/{branch-only,agent-branch,shared-branch}-tests.log。均已合入 main 并热装。
 
 - **2026-12-25 01:05:06 至 01:32:55 +08:00** `fix/per-agent-branches` 合入 `main`（2709e7c）并热装；待办与工作区共用 `frame.js` 高亮、⌘Enter 保存与草稿粘贴（787a7ed）。日志：`log/agent-branches-final.log`、`log/todos-draft.log`。

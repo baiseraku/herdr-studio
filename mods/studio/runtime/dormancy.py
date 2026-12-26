@@ -53,8 +53,15 @@ def records():
 
 
 def match(term, rows, codex_home=None):
+    if term.get("parent"):
+        return None  # Only top-level terminals can sleep.
+    return match_instance(term, rows, codex_home)
+
+
+def match_instance(term, rows, codex_home=None):
+    """Identify a managed terminal independently of sleep eligibility."""
     address = term["address"]
-    if (not re.fullmatch(r"t[0-9a-z]+", address) or term.get("parent")
+    if (not re.fullmatch(r"t[0-9a-z]+", address)
             or term.get("state") != "live" or not term.get("created_ms")):
         return None
     pid = (term.get("foreground") or {}).get("pid")

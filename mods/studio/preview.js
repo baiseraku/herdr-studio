@@ -37,20 +37,39 @@ async function slidePreview(dir,path,on) {
   return data.file;
 }
 
-export async function read(path,on,page,raw,diff,currentDeck) {
+async function source(dir,path,on,root,text=false) {
+  const op=root?(text?"reply-text":"reply-file"):"native";
+  const args=["-I","-B",dir+"mirror.py",op,on||"",path];
+  if(root) args.push(root);
+  const result=await exec("/usr/bin/python3",args,{timeout:on?155000:15000});
+  if(result.code!==0) throw Error("无法读取预览文件");
+  const data=JSON.parse(result.stdout);
+  const value=text?data.text:data.file;
+  if(typeof value!=="string") throw Error(data.error||"无法读取预览文件");
+  return value;
+}
+
+export function replyText(path,root,on) {
+  return source(appHome()+"/mods/studio/",path,on,root,true);
+}
+
+export async function read(path,on,page,raw,diff,currentDeck,root) {
   if(diff) return readDiff(path,on);
   const dir=appHome()+"/mods/studio/";
   if(visual.test(path)) {
-    const deck=presentation.test(path)?currentDeck||await slidePreview(dir,path,on):null;
-    if(on && !deck) throw Error("远程图片和文档请先同步到本机");
+    let deck=currentDeck||null;
+    if(!deck && root) deck=await source(dir,path,on,root);
+    if(!currentDeck && presentation.test(path)) deck=await slidePreview(dir,deck||path,root?null:on);
+    if(!deck && on) deck=await source(dir,path,on);
     const data=await helper(dir+"render",[deck||path,appHome()+"/data/studio",String(page)]);
     const [file,count,w,h]=data.split(" ");
     return {file:"data/studio/"+file,count:+count,ratio:h/w,deck};
   }
-  if(!on && table.test(path) && !raw) {
-    return {rows:JSON.parse(await helper("/usr/bin/python3",["-I",dir+"table.py",path]))};
+  if(table.test(path) && !raw && (!on || /\.xlsx$/i.test(path))) {
+    const file=on || root?await source(dir,path,on,root):path;
+    return {rows:JSON.parse(await helper("/usr/bin/python3",["-I",dir+"table.py",file]))};
   }
-  const text=await readTextFile(path,{on});
+  const text=root?await replyText(path,root,on):await readTextFile(path,{on});
   if(text==null || text.includes("\0")) throw Error("文件不存在或为二进制格式");
   return {text:text.slice(0,400000),cut:text.length>400000};
 }

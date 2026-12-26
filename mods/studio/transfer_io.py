@@ -18,8 +18,30 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def chunks(source, limit=None):
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def open_source(source, root=None):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    if root is None:
+        return os.open(source, flags)
+    root, source = Path(root), Path(source)
+    if (root.anchor != "/" or root == Path("/") or root not in source.parents
+            or ".." in source.parts):
+        raise TransferError("文件超出工作区")
+    # Pin each directory, including the workspace itself. A name can change
+    # between discovery and a later tab click, refresh or page turn.
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open("/", directory)
+    try:
+        for part in source.parts[1:-1]:
+            child = os.open(part, directory, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(source.name, flags, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def chunks(source, limit=None, root=None):
+    fd = open_source(source, root)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode):
@@ -35,7 +57,7 @@ def chunks(source, limit=None):
             if size > before.st_size:
                 raise TransferError("传输期间源文件已变化")
             yield block
-        after = os.stat(source, follow_symlinks=False)
+        after = os.fstat(fd) if root is not None else os.stat(source, follow_symlinks=False)
         if (size != before.st_size or before.st_ctime_ns != after.st_ctime_ns
                 or not os.path.samestat(before, after)):
             raise TransferError("传输期间源文件已变化")
@@ -106,7 +128,7 @@ if __name__ == "__main__":
     # Ferret frames its arguments on stdin. hc exec passes a JSON argument.
     args = json.loads(sys.argv[1]) if len(sys.argv) > 1 else json.loads(stream.readline())["args"]
     if "source" in args:
-        blob = b"".join(chunks(Path(args["source"]), args["limit"]))
+        blob = b"".join(chunks(Path(args["source"]), args["limit"], args.get("previewRoot")))
         sys.stdout.buffer.write(hashlib.sha256(blob).digest() + blob)
     else:
         limit = int(args.get("limit", 100 * 1024 * 1024))

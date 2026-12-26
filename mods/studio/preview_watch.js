@@ -1,6 +1,6 @@
 import { home, layout, watchFolder, window as host } from "herdr";
 import { pollMirror } from "./mirror.js";
-import { presentation } from "./preview.js";
+import { visual } from "./preview.js";
 import { live } from "./web.js";
 
 const ignore=/(^|\/)(\.|node_modules\/|dist\/|build\/|target\/|log\/|vendor\/|__pycache__\/)|(?:secret|credential|token|password|auth)\w*\.json$/i;
@@ -56,8 +56,8 @@ export function watchPreview(view,cx) {
       } while(recovering && busy());
       if(!watching && busy()) continue;
       if(s.browse && (!paths.length || paths.some(p=>p===root || parent(p)===s.dir))) view.list(cx);
-      // A native remote deck is transferred in full on open or explicit refresh.
-      if(s.on && !s.browse && presentation.test(s.path)) continue;
+      // Fetch full binary snapshots only on open or explicit refresh.
+      if(s.on && !s.browse && (visual.test(s.path) || /\.xlsx$/i.test(s.path))) continue;
       if(live(s)) {
         const assets=paths.some(p=>p.startsWith(parent(s.path)+"/") && /\.(css|js|mjs|svg|png|webp|jpe?g|json|woff2?)$/i.test(p) && !ignore.test(p.slice(root.length+1)));
         if(paths.includes(s.path) || paths.includes(root) || assets || (!paths.length && root!==home() && root!=="/")) view.load(cx);

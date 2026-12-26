@@ -218,9 +218,9 @@ def deploy(home, files, tools=()):
     required = {module/name for name in ('main.js','changes.js','git_history.py','agent_branch.py',
                 'git_worker.py','git_mirror.py','private_names.py','ferret_bridge.py',
                 'commit_text.py','mirror.py','remote_save.py',
-                'slides.py','table.py','transfer.py','transfer_io.py')}
+                'slides.py','table.py','transfer.py','transfer_io.py','reply_files.py','reply_stat.py')}
     required.update(module/'runtime'/name for name in (
-        '__init__.py','store.py','helper_options.py','history.py','osc_resume.py','launcher.py',
+        '__init__.py','store.py','helper_options.py','history.py','reply.py','osc_resume.py','launcher.py',
         'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():

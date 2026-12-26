@@ -30,7 +30,7 @@ function watchFolder() {
   return promise;
 }
 const bindings={host:()=>({visible:true}),layout:()=>({}),home:()=>"/home",
-  live:()=>false,presentation:/\.pptx?$/i,watchFolder};
+  live:()=>false,visual:/\.(pptx?|pdf|png)$/i,watchFolder};
 let entries=["ffile"];
 const mirror=load("mirror","pollMirror,listMirror,checkMirror",{
   ...bindings,request:async()=>({entries:[...entries],total:entries.length})
@@ -52,6 +52,14 @@ async function stop(view) {
 }
 
 (async()=>{
+  for(const path of ["/dir/slides.pptx","/dir/report.pdf","/dir/plot.png","/dir/book.xlsx"]) {
+    const view=new Studio();
+    view.s={on:"host",path,page:1};
+    view.watch(cx);
+    await advance(4000);await advance(180);
+    assert.equal(reads.length,0,"binary snapshots must not download every four seconds");
+    await stop(view);
+  }
   // A slow native request can span several polling intervals.
   for(const browse of [false,true]) {
     const view=new Studio();

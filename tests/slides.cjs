@@ -61,6 +61,7 @@ async function load(mode) {
   assert.deepEqual(calls,[["/cache/2.pptx",""]]);
   fail=true;
   await assert.rejects(read("/bad.pptx",null,1),/无法生成预览/);
+  fail=false;
   // An errored remote slide must not revive stale snapshot or deck on page navigation.
   const staleState=v.s={path:"/project/test.pptx",remote:true,snapshot:"/cache/stale.pptx",
     error:"离线",page:2,data:{deck:"/cache/stale.pdf",count:8}};
@@ -71,5 +72,59 @@ async function load(mode) {
   const pdf=await read("/ordinary.pdf",null,2);
   assert.equal(pdf.file,"data/studio/slide2.png");
   assert.equal(pdf.deck,null);
+  const transfers=[];
+  const native=setup("preview","read",{appHome:()=>"/app",exec:async(bin,args)=>{
+    if(args[2]==="/app/mods/studio/mirror.py"){
+      assert.equal(args[3],"native");
+      assert.equal(args[4],"machine");
+      transfers.push(args[5]);
+      return {code:0,stdout:JSON.stringify({file:"/snap"+args[5]})};
+    }
+    if(args[1]==="/app/mods/studio/table.py"){
+      assert.equal(args[2],"/snap/table.xlsx");
+      return {code:0,stdout:'[["hi"]]'};
+    }
+    assert(args[0].startsWith("/snap/"));
+    return exec(bin,args);
+  }});
+  const first=await native.read("/doc.pdf","machine",1);
+  await native.read("/doc.pdf","machine",2,false,false,first.deck);
+  await native.read("/plot.png","machine",1);
+  const sheet=await native.read("/table.xlsx","machine",1);
+  assert.deepEqual(sheet.rows,[["hi"]]);
+  assert.deepEqual(transfers,["/doc.pdf","/plot.png","/table.xlsx"]);
+  const reads=[];
+  const guarded=setup("preview","read,prepareEditor",{appHome:()=>"/app",exec:async(bin,args)=>{
+    if(args[2]==="/app/mods/studio/mirror.py"){
+      const [op,on,path,root]=args.slice(3);
+      assert.equal(root,"/repo");
+      reads.push([op,on,path]);
+      const value=op==="reply-text"?{text:"checked"}:{file:"/snap"+path};
+      return {code:0,stdout:JSON.stringify(value)};
+    }
+    if(args[2]==="/app/mods/studio/slides.py"){
+      assert.deepEqual(args.slice(3),["/snap/repo/doc.pptx",""]);
+    } else if(args[1]==="/app/mods/studio/table.py"){
+      assert.equal(args[2],"/snap/repo/doc.xlsx");
+      return {code:0,stdout:"[]"};
+    } else assert(args[0].startsWith("/snap/") || args[0].startsWith("/cache/"));
+    return exec(bin,args);
+  }});
+  const guardedView=setup("main","Studio",{...guarded,View:class{},live:()=>false});
+  const viewer=new guardedView.Studio();
+  for(const on of [null,"machine"]){
+    for(const ext of ["pdf","pptx","xlsx","md"]){
+      const path="/repo/doc."+ext;
+      viewer.s={path,on,replyRoot:"/repo",page:1,suggested:false};
+      const count=reads.length;
+      for(const mode of ["select","refresh",...(["pdf","pptx"].includes(ext)?["page"]:[])]) {
+        viewer.load(cx,mode);
+        await Promise.all(tasks.splice(0));
+        assert.equal(viewer.s.error,null);
+      }
+      const args=[ext==="md"?"reply-text":"reply-file",on||"",path];
+      assert.deepEqual(reads.slice(count),[args,args]);
+    }
+  }
   console.log("PPT/PPTX page navigation, refresh, Ferret snapshot, native remote and PDF checks passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

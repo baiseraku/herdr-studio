@@ -168,8 +168,47 @@ def _detect_binding(cwd, identifier, key):
     return info
 
 
+def preview_source(machine, path, root=None, text=False):
+    import transfer
+    check_path(path)
+    if root is not None:
+        check_path(path, root)
+    limit = 1024 * 1024 if text else transfer.HC_LIMIT if machine else 100 * 1024 * 1024
+    try:
+        if machine:
+            with tempfile.TemporaryDirectory() as folder:
+                target = Path(folder) / "snapshot"
+                transfer.transfer("download", path, str(target), {
+                    "on": machine, "previewRoot": root, "previewLimit": limit,
+                })
+                data = target.read_bytes()
+        elif root:
+            data = b"".join(transfer.chunks(Path(path), limit, root))
+        else:
+            raise PreviewError("工作区缺失")
+        if text:
+            return {"text": data.decode("utf-8")}
+    except (OSError, UnicodeError, transfer.TransferError) as exc:
+        raise PreviewError("无法读取，请检查工作区路径、连接、格式和大小") from exc
+    # Render only the verified bytes, never reopen the workspace pathname.
+    cache_key = hashlib.sha256(json.dumps(["preview", machine, root, path]).encode()).hexdigest()
+    version = hashlib.sha256(data).hexdigest()
+    return _store_snapshot(cache_key, version, PurePosixPath(path).suffix.lower(), data, False)
+
+
 def request(op, cwd, path="", identifier="", key="", directory=""):
     original = modified = None
+    if op == "native":
+        if not cwd:
+            raise PreviewError("远程机器缺失")
+        # Manually selected native files have no reply root. Still pin their
+        # parent chain when taking a snapshot.
+        parent = PurePosixPath(path).parent
+        return preview_source(cwd, path, str(parent) if parent != PurePosixPath("/") else None)
+    if op in ("reply-file", "reply-text"):
+        if not identifier:
+            raise PreviewError("工作区缺失")
+        return preview_source(cwd, path, identifier, op == "reply-text")
     if op == "save":
         original, modified = remote_save.consume(CACHE, directory)
     if op == "detect":
