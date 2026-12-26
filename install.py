@@ -221,7 +221,8 @@ def deploy(home, files, tools=()):
                 'slides.py','table.py','transfer.py','transfer_io.py','reply_files.py','reply_stat.py')}
     required.update(module/'runtime'/name for name in (
         '__init__.py','store.py','helper_options.py','history.py','reply.py','osc_resume.py','launcher.py',
-        'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
+        'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py',
+        'titles.py','title_history.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():
         if not source.is_file():

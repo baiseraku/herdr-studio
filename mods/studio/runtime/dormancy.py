@@ -1,4 +1,5 @@
 """Studio sleep/wake controller for managed local Codex, agy and mcode sessions."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -85,7 +86,14 @@ def match_instance(term, rows, codex_home=None):
     return None
 
 
-def scan():
+def session_tag(row):
+    if row.get("agent") not in ("codex", "mcode") or not row.get("sessionId"):
+        return None
+    identity = [row["agent"], row.get("instanceId"), row["sessionId"]]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def scan(sessions=None):
     rows = records()
     codex_home = str(store.codex_home_path().resolve())
     result = {}
@@ -93,6 +101,8 @@ def scan():
         row = match(term, rows, codex_home)
         if row:
             result[term["address"]] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
+            if sessions is not None:
+                sessions[term["address"]] = session_tag(row)
     return result
 
 
@@ -281,6 +291,10 @@ def main(args):
     try:
         if args == ["scan"]:
             return dict(ok=True, items=scan())
+        if args == ["scan-titles"]:
+            sessions = {}
+            items = scan(sessions)
+            return dict(ok=True, items=items, sessions=sessions)
         action, address, created = args
         if action == "check":
             operate(action, address, int(created))

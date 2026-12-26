@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
+const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
 // Exercise the real row callbacks without focusing or typing into a user's terminal.
@@ -146,7 +146,7 @@ function widget() {
 const groups=spaces.map((s,i)=>({...s,id:"group"+i,tabs:["idle","done","working","blocked"].map(
   status=>({id:i+"-"+status,status}))}));
 const buttons=new Map(),menus=[];
-const ui={...bindings,shared:()=>null,focused:()=>null,agents:()=>[],openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
+const ui={...bindings,checking:()=>false,layoutOptions:()=>({}),shared:()=>null,focused:()=>null,agents:()=>[],openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
   icon:name=>{assert(!["workspace","remoteWorkspace"].includes(name));return widget();},
   panes:()=>[],terminals:()=>[],div:widget,v_flex:widget,h_flex:widget,
   action:(key,_icon,_name,_tip,fn)=>{buttons.set(key,fn);return widget().id(key)}};

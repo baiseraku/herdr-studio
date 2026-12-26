@@ -1,5 +1,5 @@
 const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","side","launch"]
+const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","side","launch"]
   .map(file=>fs.readFileSync("mods/studio/"+file+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 const clicks=new Map(),state=new Map(),calls=[],menus=[],warnings=[];
@@ -17,6 +17,7 @@ function widget(){
   return node;
 }
 const api={
+  layoutOptions:()=>({}),checking:()=>false,
   spaces:()=>[{id:"remote",machine:"lab",active:true,tabs:[],name:"远程"}],
   panes:()=>[],terminals:()=>[],focused:()=>null,agents:()=>[],settings:()=>({}),theme:()=>({}),
   shared:key=>state.get(key),setShared:(key,v)=>state.set(key,structuredClone(v)),

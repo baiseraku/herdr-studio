@@ -1,3 +1,4 @@
+import { visibleTitles } from "./titles.js";
 import { openWorkspaceMenu } from "./workspace_menu.js";
 import { workspaceLabel, workspaceCards } from "./workspace_motion.js";
 import { todoTab } from "./todo_drop.js";
@@ -20,8 +21,8 @@ export function programIcon(program,size,color) {
   return glyph.size(size).flex_none();
 }
 
-function titleOf(p,tab) {
-  const raw=tab?.named?tab.name:p?.name||p?.title||"";
+function titleOf(p,tab,titles) {
+  const raw=tab?.named?tab.name:p?.name||titles?.get(p?.terminal)||p?.title||"";
   const clean=raw.replace(/^[⠂⠐⠒⠔⠦⠶⠷⠿✳✻✽●○◐✢\s]+/u,"").trim();
   return !clean || clean===p?.terminal ? "终端 "+(tab?.index||"") : clean;
 }
@@ -43,7 +44,7 @@ function inboxStatus(status,terminal) {
 
 // Resolve by terminal address, including the machine prefix. A background
 // helper has no pane. Walk from every pane, including unfocused splits.
-function conversationTree(list,all,core) {
+function conversationTree(list,all,core,titles) {
   const tabs=new Map(), attached=new Map(), children=new Map();
   for(const space of list) {
     for(const tab of space.tabs) tabs.set(tab.id,{space,tab,helpers:[]});
@@ -61,7 +62,7 @@ function conversationTree(list,all,core) {
   const busy=status=>status==="working" || status==="blocked";
   for(const [terminal,pane] of attached) {
     const {space,tab,helpers}=tabs.get(pane.tab);
-    const title=tab.panes>1 ? titleOf(pane,{index:tab.index}) : titleOf(pane,tab);
+    const title=tab.panes>1 ? titleOf(pane,{index:tab.index},titles) : titleOf(pane,tab,titles);
     const entry={terminal,pane:pane.pane,status:pane.status,title,
       space:space.name,program:pane.program,active:space.active && tab.active && pane.focused};
     if(busy(pane.status)) running.push(entry);
@@ -255,7 +256,8 @@ export function sidebar(view,cx) {
     if(!prev || paneRank(x)>paneRank(prev)) paneByTab.set(x.tab,x);
   }
   const colors=sidebarColors(pref.dark,t);
-  const {tabs,running,conversations}=conversationTree(list,all,terminals());
+  const core=terminals(), titles=visibleTitles(core);
+  const {tabs,running,conversations}=conversationTree(list,all,core,titles);
   const sleep=sleepRows();
   const current=focused()?.terminal;
   view.focusedHelper=current;
@@ -301,7 +303,7 @@ export function sidebar(view,cx) {
     for(const tab of s.tabs) {
       card.height+=35;
       const p=paneByTab.get(tab.id);
-      const active=s.active && tab.active, title=titleOf(p,tab);
+      const active=s.active && tab.active, title=titleOf(p,tab,titles);
       const row=sleep.get(p?.terminal);
       const detail=[title,p?.program?.name,row?.sleeping?"已休眠":stateLabel(tab.status)].filter(Boolean).join(" · ");
       group.child(todoTab(view,h_flex().id(tab.id).h(33).flex_none().items_center().gap(rowGap)
@@ -359,7 +361,7 @@ export function sidebar(view,cx) {
       .child(cards)
       .when(!!view.todoPanel,x=>x.child(view.todoPanel)))
     .child(h_flex().h(42).items_center().px(2)
-      .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))
+      .child(frameAction(t,"settings","settings",compact?"":"设置","设置",()=>openOverlay({mod:"studio",kind:"popup",frame:"none",width:210,props:{part:"settings-menu"}})))
       .child(div().flex_1())
       .when(sleep.size>0,x=>x.child(autoControl(t,compact)))
       .child(frameAction(t,"help","help",compact?"":"帮助","快捷键与帮助",()=>run("app.help"))));

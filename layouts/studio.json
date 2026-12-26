@@ -23,6 +23,12 @@
     "studio"
   ],
   "options": {
+    "auto_titles": {
+      "kind": "switch",
+      "label": "自动标题",
+      "description": "发送最近对话摘录到独立 API。请先在左下角「设置 → 自动标题」中配置。",
+      "default": false
+    },
     "texture": {
       "kind": "choice",
       "label": "背景纹理",

@@ -3,7 +3,7 @@ import { appHome, checking, focused, layout, layoutOptions, readTextFile, settin
 // Layout options update native shadows and backgrounds without rebuilding the preview and its editor.
 // Herdr exposes options as read-only, so change only Studio's key with an atomic
 // compare-and-swap. Never overwrite a newer settings snapshot.
-async function saveOption(view,key,current) {
+export async function saveOption(view,key,current) {
   const path=appHome()+"/settings.json";
   const raw=await readTextFile(path);
   if(view.closed || shared("layout")!=="studio") return;
@@ -17,7 +17,7 @@ async function saveOption(view,key,current) {
   const studio=config.layouts.studio;
   if(!record(studio)) return;
   const value=current(); // Coalesce focus clicks received during the read.
-  const fallback=key==="card_shadow"?"terminal":"plain";
+  const fallback={card_shadow:"terminal",texture:"plain",auto_titles:false}[key];
   if((studio[key]??fallback)===value) return true;
   studio[key]=value;
   await writeTextFile(path,JSON.stringify(config,null,2)+"\n",raw);

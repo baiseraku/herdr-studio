@@ -28,6 +28,9 @@ const api={appHome:()=>"/app",checking:()=>false,Date:fakeDate,theme:()=>({}),no
     assert.equal(bin,"/usr/bin/python3");
     assert.match(args[2],/mods\/studio\/runtime\/dormancy\.py$/);
     const [mode,id,created]=args.slice(3);
+    if(mode==="scan-titles") return {code:0,stdout:JSON.stringify({
+      ok:true,items:{t4:record},sessions:{t4:"opaque-session-tag"}
+    })};
     if(mode!=="scan"){
       requests.push(mode);
       assert.equal(id,"t4");
@@ -94,6 +97,18 @@ const step=async view=>{
   now+=1800000;
   await step(view);
   assert(!row().sleeping);
+  const titles={titleScan:"turn-5",titleStates:new Map([["t4@100",{}]])};
+  await step(titles);
+  assert.equal(titles.titleVerified,"turn-5");
+  assert.equal(titles.titleStates.get("t4@100").observed,"opaque-session-tag");
+  assert(!JSON.stringify([...options]).includes("opaque-session-tag"));
+  titles.titleScan="turn-6";
+  mod.watchSleep(titles,cx);
+  titles.titleStates.clear();
+  titles.titleStates=null;
+  titles.titleVerified=titles.titleScan=null;
+  await flush();
+  assert.equal(titles.titleVerified,null);
   mod.sleepButton(view,row(),{},widget());
   buttons.get("sleep-t4")();
   assert.equal(view.sleepMenu,row().key);

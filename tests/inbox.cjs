@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","ui","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","side"].map(name=>
+const source=["frame","workspaces","ui","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","side"].map(name=>
   fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
@@ -35,6 +35,7 @@ function node() {
   return widget;
 }
 const api={
+  layoutOptions:()=>({}),
   theme:()=>({}),settings:()=>({}),focused:()=>null,
   checking:()=>checking,spaces:()=>spaces,terminals:()=>core,panes:()=>panes,agents:()=>agents,
   div:node,h_flex:node,v_flex:node,svg:node,image:node,

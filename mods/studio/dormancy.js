@@ -149,7 +149,8 @@ export function watchSleep(view,cx) {
     });
     return;
   }
-  const signature=rows.map(r=>r.key).join(",");
+  const titleScan=view.titleScan, states=view.titleStates;
+  const signature=JSON.stringify([rows.map(r=>r.key),titleScan]);
   if(view.sleepSignature!==signature || now-view.sleepScan>=60000 || now<view.sleepScan) {
     view.sleepChecking=true;
     view.sleepSignature=signature;
@@ -157,8 +158,21 @@ export function watchSleep(view,cx) {
     const ver=sleepVersion();
     cx.spawn(async cx=>{
       try {
-        const data=await call("scan");
-        if(!view.closed && !busy()) update(data.items,ver);
+        const data=await call(titleScan?"scan-titles":"scan");
+        if(view.closed || busy() || sleepVersion()!==ver) {
+          view.sleepSignature=null;
+          return;
+        }
+        // Session tags belong only to the in-memory title queue. Never put
+        // them in Herdr's persisted sleep index.
+        if(titleScan && states===view.titleStates && titleScan===view.titleScan) {
+          for(const [key,state] of states) {
+            const [address,created]=key.split("@");
+            state.observed=data.items[address]?.created===Number(created)?data.sessions[address]:null;
+          }
+          view.titleVerified=titleScan;
+        }
+        update(data.items,ver);
       } catch { /* Keep wake controls available while runtime reloads. */ }
       finally { view.sleepChecking=false;if(!view.closed) cx.notify(); }
     });
