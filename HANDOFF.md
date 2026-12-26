@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 14:29:32 +08:00**
+最后更新 **2026-12-26 14:37:11 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:37:11 +08:00** 在 `feat/自动更新会话标题` 基于 4a1b716 添加 Responses 和「测试连接」。原有配置默认按完整路径识别协议，自定义路由可手选。`node tests/title_settings.cjs && node tests/titles.cjs && /usr/bin/python3 -B tests/test_titles.py` 通过，含 10 项 Python 测试、真实 JS 到 Python 调用与回环服务，使用合成数据。接手运行 `bash tests/run.sh`。
 
 - **2026-12-26 14:29:32 +08:00** 自动标题功能提交 `bd1870e` 已从 58c81d3 快进合入本地 main，已从 main 热安装，未推送。接手运行 `git status -sb && git log -2 --oneline main && herdr-app status`。合并版全量测试通过，见功能工作树 log/titles-main-suite.log。更新 10 个文件，6 个原文件已备份到 `~/.config/herdr-app/backups/studio-install-8719180bde4c462db814f3347b1312a3`。逐字节验证 466 个文件、5 个工具执行权限及安装版 studio、studio-home、studio-menu 加载均通过。安装前后 Studio 布局、7 个工作区、10 个标签和 3 个终端及焦点一致，窗口无错误。「设置 → 自动标题」当前关闭，未使用真实 API，使用说明见 [TITLES.md](TITLES.md)。
 

@@ -1,5 +1,6 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),path=require("node:path");
-const {execFileSync}=require("node:child_process");
+const execFile=require("node:util").promisify(require("node:child_process").execFile);
+const http=require("node:http");
 const source=["focus","titles","title_settings"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8"))
   .join("\n").replace(/^import .*$/gm,"").replaceAll("export ","");
 const layout=JSON.parse(fs.readFileSync("layouts/studio.json"));
@@ -45,7 +46,7 @@ const api={
   run:cmd=>commands.push(cmd),notify:msg=>notes.push(msg),
   exec:async(bin,args)=>{
     assert(!JSON.stringify(args).includes(secret));
-    const stdout=execFileSync(bin,["-I","-B","mods/studio/runtime/titles.py",...args.slice(3)],
+    const {stdout}=await execFile(bin,["-I","-B","mods/studio/runtime/titles.py",...args.slice(3)],
       {encoding:"utf8",env:{...process.env,STUDIO_RUNTIME_DIR:runtime}});
     assert(!stdout.includes(secret));
     return {code:0,stdout};
@@ -81,6 +82,76 @@ async function save(){
   clicks.get("titles-save")();
   await flush();
 }
+async function testButton(fields){
+  const requests=[];
+  const closeCount=closed.length;
+  const server=http.createServer((req,res)=>{
+    let body="";
+    req.on("data",chunk=>body+=chunk);
+    req.on("end",()=>{
+      requests.push({body:JSON.parse(body),path:req.url,auth:req.headers.authorization});
+      if(req.url==="/denied"){
+        res.writeHead(401);
+        return res.end(secret);
+      }
+      res.end(JSON.stringify({status:"completed",output:[
+        {type:"reasoning",summary:[{text:"ignored"}]},
+        {type:"message",role:"assistant",phase:"commentary",content:[{type:"output_text",text:"ignored"}]},
+        {type:"message",role:"assistant",content:[
+          {type:"output_text",text:"旅行"},{type:"output_text",text:"清单和行程"}
+        ]}
+      ]}));
+    });
+  });
+  await new Promise((resolve,reject)=>server.once("error",reject).listen(0,"127.0.0.1",resolve));
+  try {
+    const url="http://127.0.0.1:"+server.address().port;
+    fields.model.set_value("demo");
+    fields.endpoint.set_value(url+"/v1/responses/?api-version=1");
+    fields.apiKey.set_value(secret);
+    fields.maxChars.set_value("4");
+    clicks.get("titles-test")();
+    clicks.get("titles-test")();
+    clicks.get("titles-save")();
+    assert.equal(tasks.length,1);
+    await flush();
+    assert.equal(view.testResult,"测试成功 · Responses · 旅行清单");
+    assert.equal(requests.length,1);
+    const {body,path:route,auth}=requests[0];
+    assert.equal(auth,"Bearer "+secret);
+    assert.equal(route,"/v1/responses/?api-version=1");
+    assert.equal(body.model,"demo");
+    assert.equal(body.store,false);
+    assert.equal(body.stream,false);
+    assert(!body.messages && !body.previous_response_id);
+    assert(body.instructions.includes("4字符"));
+    assert.match(JSON.parse(body.input[0].content)[0].user,/旅行清单/);
+    fields.endpoint.set_value(url+"/denied");
+    assert.equal(view.testResult,null);
+    clicks.get("titles-test")();
+    await flush();
+    assert.match(view.formError,/401/);
+    assert(!view.formError.includes(secret));
+    assert(requests[1].body.messages);
+    fields.endpoint.set_value(url+"/custom");
+    clicks.get("titles-responses")();
+    clicks.get("titles-test")();
+    await flush();
+    assert.equal(view.testResult,"测试成功 · Responses · 旅行清单");
+    assert.equal(requests[2].path,"/custom");
+    assert.equal(requests[2].body.store,false);
+    clicks.get("titles-test")();
+    fields.model.set_value("changed");
+    await flush();
+    assert.equal(view.testResult,null);
+    assert(!fs.existsSync(file));
+    assert.equal(options().auto_titles,undefined);
+    assert.equal(state.has("studio.titleRevision"),false);
+    assert.equal(closed.length,closeCount);
+    assert.equal(fields.apiKey.value(),secret);
+    assert.deepEqual(fs.readdirSync(path.join(runtime,"title-input")),[]);
+  } finally {server.close();}
+}
 (async()=>{
   studio.settingsMenu("menu");
   clicks.get("herdr-settings")();
@@ -88,9 +159,16 @@ async function save(){
   clicks.get("title-settings")();
   assert.equal(overlays[0].props.part,"title-settings");
   assert.equal(overlays[0].kind,"dialog");
-  const fields=await open();
+  let fields=await open();
   assert.equal(fields.rounds.value(),"3");
   assert.equal(fields.maxChars.value(),"16");
+  assert.equal(view.protocol,"auto");
+  clicks.get("titles-test")();
+  assert.match(view.formError,/地址/);
+  clicks.get("titles-cancel")();
+  await testButton(await open());
+  clicks.get("titles-cancel")();
+  fields=await open();
   clicks.get("titles-toggle")();
   await save();
   assert.match(view.formError,/地址/);
@@ -112,8 +190,15 @@ async function save(){
   assert.equal(fields.apiKey.value(),"");
   assert.equal(JSON.parse(fs.readFileSync(file)).apiKey,secret);
   assert.match(state.get("studio.titleRevision"),/^\d+-\d+$/);
-  const edit=await open();
+  let edit=await open();
   assert(view.enabled);
+  assert.equal(view.protocol,"auto");
+  clicks.get("titles-responses")();
+  await save();
+  assert.equal(JSON.parse(fs.readFileSync(file)).protocol,"responses");
+  assert.equal(JSON.parse(fs.readFileSync(file)).apiKey,secret);
+  edit=await open();
+  assert.equal(view.protocol,"responses");
   assert.equal(edit.rounds.value(),"5");
   assert.equal(edit.apiKey.value(),"");
   edit.endpoint.set_value("https://different.invalid/api");

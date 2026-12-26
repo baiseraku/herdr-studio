@@ -55,7 +55,7 @@ class TitleTests(unittest.TestCase):
             titles.configure()
         path = titles.config_path()
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(titles.load_config(), dict(self.settings, rounds=3, maxChars=16))
+        self.assertEqual(titles.load_config(), dict(self.settings, rounds=3, maxChars=16, protocol='auto'))
         with redirect_stdout(output := io.StringIO()):
             titles.main(['check'])
         self.assertEqual(json.loads(output.getvalue()),
@@ -63,7 +63,7 @@ class TitleTests(unittest.TestCase):
         path.chmod(0o644)
         with self.assertRaises(store.StoreError):
             titles.load_config()
-        for extra in (dict(rounds=0), dict(rounds=True), dict(maxChars=49), dict(maxChars=0),
+        for extra in (dict(protocol='bad'), dict(rounds=0), dict(rounds=True), dict(maxChars=49), dict(maxChars=0),
                       dict(endpoint='http://example.org/api'), dict(endpoint='https://a:b@host/x'),
                       dict(apiKey='a\nb')):
             with self.assertRaises(ValueError):
@@ -92,7 +92,7 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(submit(current, rounds=0), "invalid")
         self.assertEqual(submit(current, endpoint="https://other.invalid/v1"), "key")
         self.assertEqual(submit(current, rounds=4, maxChars=12), "saved")
-        self.assertEqual(titles.load_config(), dict(self.settings, rounds=4, maxChars=12))
+        self.assertEqual(titles.load_config(), dict(self.settings, rounds=4, maxChars=12, protocol='auto'))
         self.assertEqual(submit(form, **self.settings), "conflict")
         self.assertEqual(submit(titles.form_settings(), clearKey=True), "saved")
         self.assertFalse(titles.load_config()["apiKey"])
@@ -218,6 +218,48 @@ class TitleTests(unittest.TestCase):
                 dict(choices=[dict(message=dict(content=cfg['apiKey']))])).encode()
             self.assertEqual(titles.request_title(cfg, []), '')
 
+    def test_responses_protocol_and_output(self):
+        cfg = titles.validated(dict(self.settings, endpoint='https://example.invalid/v1/responses/?v=1'))
+        self.assertEqual(titles.protocol_for(cfg), 'responses')
+        self.assertEqual(titles.protocol_for(dict(cfg, protocol='chat')), 'chat')
+        self.assertEqual(titles.protocol_for(dict(cfg, endpoint='https://example.invalid/x?q=/responses')), 'chat')
+        self.assertEqual(titles.response_text(dict(output_text='兼容网关')), '兼容网关')
+        message = dict(type='message', role='assistant', content=[dict(type='output_text', text='标题')])
+        for output in ([dict(type='reasoning')], [dict(message, role='user')],
+                       [dict(message, phase='commentary')], [dict(message, status='incomplete')],
+                       [dict(message, content=[dict(type='refusal', refusal='no')])]):
+            self.assertEqual(titles.response_text(dict(output=output, output_text='ignored')), '')
+        self.assertEqual(titles.response_text(dict(status='incomplete', output=[message])), '')
+        with patch.object(titles.http.client, 'HTTPSConnection') as client:
+            response = client.return_value.getresponse.return_value
+            response.status = 200
+            parts = [dict(type='output_text', text=t) for t in ['secret-', 'fixture']]
+            response.read.return_value = json.dumps(dict(output=[dict(message, content=parts)])).encode()
+            self.assertEqual(titles.request_title(dict(cfg, maxChars=4), []), '')
+
+    def test_private_test_request(self):
+        store.write_file(titles.config_path(), self.settings)  # old file without protocol
+        form = titles.form_settings()
+        self.assertEqual(form['protocol'], 'auto')
+        def submit(**changes):
+            Path(form['path']).write_text(json.dumps(dict(form, **changes)))
+            with redirect_stdout(out := io.StringIO()):
+                titles.main(['test', form['token']])
+            self.assertFalse(Path(form['path']).exists())
+            self.assertNotIn('secret-fixture', out.getvalue())
+            return json.loads(out.getvalue())
+        with patch.object(titles, 'request_title') as request, patch.object(title_history, 'recent') as recent:
+            self.assertEqual(submit(endpoint='https://other.invalid/test')['state'], 'key')
+            self.assertEqual(submit(version='old')['state'], 'conflict')
+            request.assert_not_called()
+            request.return_value = '示例'
+            self.assertEqual(submit(protocol='responses')['state'], 'tested')
+            self.assertEqual(request.call_args.args[0]['apiKey'], self.settings['apiKey'])
+            request.side_effect = TimeoutError()
+            self.assertEqual(submit()['state'], 'timeout')
+            recent.assert_not_called()
+        self.assertEqual(titles.version(titles.config_path()), form['version'])
+
     def test_loopback(self):
         requests = []
         class Handler(BaseHTTPRequestHandler):
@@ -257,7 +299,8 @@ class TitleTests(unittest.TestCase):
         path, auth, body = requests[0]
         self.assertEqual((path, auth, body['model']), ('/v1/chat/completions', 'Bearer secret-fixture', 'titles'))
         self.assertEqual(json.loads(body['messages'][1]['content']), [dict(user='改进标题', assistant='已完成')])
-        self.assertEqual(titles.request_title(dict(cfg, endpoint=base + '/redirect'), []), '')
+        self.assertEqual(titles.test_connection(dict(cfg, endpoint=base + '/redirect')),
+                         dict(state='http', status=307))
         self.assertEqual(len(requests), 2)
 
 

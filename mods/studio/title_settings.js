@@ -5,6 +5,8 @@ import { titleCall, titleRevision, titlesEnabled } from "./titles.js";
 import { saveOption } from "./focus.js";
 import { action, icon } from "./ui.js";
 
+const protocols={auto:"自动识别",chat:"Chat Completions",responses:"Responses"};
+
 export function settingsMenu(overlay) {
   const t=theme();
   function item(key,glyph,label,detail,open) {
@@ -24,17 +26,27 @@ export function settingsMenu(overlay) {
 
 function initFields(view,data) {
   view.form=data;
+  view.protocol=data.protocol||"auto";
+  view.editVersion=0;
   const fields=view.titleFields={
-    endpoint:InputState.new({value:data.endpoint,placeholder:"https://api.example.com/v1/chat/completions"}),
+    endpoint:InputState.new({value:data.endpoint,placeholder:"输入完整请求地址（含路径）"}),
     model:InputState.new({value:data.model,placeholder:"输入模型名称"}),
     apiKey:InputState.new({placeholder:data.hasKey?"已保存 · 留空保留原密钥":"免鉴权服务可留空"}),
     rounds:InputState.new({value:String(data.rounds)}),
     maxChars:InputState.new({value:String(data.maxChars)})
   };
   fields.apiKey.set_masked(true);
-  fields.apiKey.on("change",(_,cx)=>{
-    if(view.clearKey && fields.apiKey.value()) {view.clearKey=false;cx.notify();}
+  for(const input of Object.values(fields)) input.on("change",(_,cx)=>{
+    if(view.closed) return;
+    if(view.clearKey && fields.apiKey.value()) view.clearKey=false;
+    edited(view);
+    cx.notify();
   });
+}
+
+function edited(view) {
+  view.editVersion++;
+  view.testResult=view.formError=null;
 }
 
 export function initTitleSettings(view,options,cx) {
@@ -50,12 +62,13 @@ export function initTitleSettings(view,options,cx) {
   });
 }
 
-function changes(view) {
+function changes(view,testing=false) {
   const data=view.form;
   const values={};
   for(const [name,input] of Object.entries(view.titleFields)) values[name]=input.value().trim();
   const {endpoint,model,apiKey,rounds,maxChars}=values;
-  if(!apiKey && !view.clearKey && endpoint===data.endpoint && model===data.model &&
+  if(!testing && view.protocol===(data.protocol||"auto") && !apiKey && !view.clearKey &&
+      endpoint===data.endpoint && model===data.model &&
       rounds===String(data.rounds) && maxChars===String(data.maxChars)) {
     if(view.enabled && !endpoint) throw Error("请填写 API 地址和模型名称");
     return null;
@@ -65,7 +78,7 @@ function changes(view) {
   if(!/^[1-9]\d?$/.test(maxChars) || Number(maxChars)>48) throw Error("标题长度应为 1 到 48 的整数");
   if(data.hasKey && endpoint!==data.endpoint && !apiKey && !view.clearKey)
     throw Error("地址已更改，请输入新密钥或选择清除旧密钥");
-  return {version:data.version,endpoint,model,apiKey,clearKey:!!view.clearKey,
+  return {version:data.version,protocol:view.protocol,endpoint,model,apiKey,clearKey:!!view.clearKey,
     rounds:Number(rounds),maxChars:Number(maxChars)};
 }
 
@@ -79,9 +92,56 @@ async function switchTitles(view,cx,enabled) {
   view.initialEnabled=enabled;
 }
 
+async function submitForm(view,data,command) {
+  // Transfer credentials via the private file only. Python consumes it
+  // before validation and before any network call.
+  const {path,token}=view.form;
+  try {await writeTextFile(path,JSON.stringify(data),null);}
+  catch {throw Error("无法写入配置，请重新打开设置后重试");}
+  const result=await titleCall(command,token);
+  if(result.state==="conflict") throw Error("配置已被修改，请重新打开设置");
+  if(result.state==="key") throw Error("请为新地址输入密钥或清除旧密钥");
+  if(result.state==="invalid") throw Error("请检查完整的 HTTPS 地址和密钥。仅本机允许 HTTP");
+  return result;
+}
+
+function testMessage(result) {
+  if(result.state==="http") {
+    const hints={401:"请检查密钥",403:"请检查访问权限",404:"请检查地址和模型",429:"请检查额度或稍后重试"};
+    return "HTTP "+result.status+" · "+(hints[result.status]||"请检查协议、地址和模型");
+  }
+  if(result.state==="timeout") return "请求超时，请稍后重试";
+  if(result.state==="network") return "无法连接，请检查网络、证书和地址";
+  if(result.state==="format") return "未收到有效标题，请检查协议和模型是否支持非流式输出";
+  return "测试失败，请检查配置或重新打开设置";
+}
+
+function testTitles(view,cx) {
+  if(checking() || view.saving || view.testing || view.closed) return;
+  view.testResult=view.formError=null;
+  let data;
+  try {data=changes(view,true);}
+  catch(e) {view.formError=e.message;return;}
+  const revision=view.editVersion;
+  view.testing=true;
+  cx.spawn(async cx=>{
+    try {
+      const result=await submitForm(view,data,"test");
+      if(view.closed || view.editVersion!==revision) return;
+      if(result.state!=="tested") throw Error(testMessage(result));
+      view.testResult="测试成功 · "+protocols[result.protocol]+" · "+result.title;
+    } catch(e) {
+      if(!view.closed && view.editVersion===revision) view.formError=e.message;
+    } finally {
+      view.testing=false;
+      if(!view.closed) cx.notify();
+    }
+  });
+}
+
 function saveTitles(view,cx) {
-  if(checking() || view.saving || view.closed) return;
-  view.formError=null;
+  if(checking() || view.saving || view.testing || view.closed) return;
+  view.testResult=view.formError=null;
   let data;
   try { data=changes(view); }
   catch(e) {view.formError=e.message;return;}
@@ -92,20 +152,12 @@ function saveTitles(view,cx) {
       if(view.initialEnabled && !view.enabled) await switchTitles(view,cx,false);
       let stamp;
       if(data) {
-        // Only the single-use token crosses argv. The helper consumes and
-        // removes the private input file even if validation fails.
-        const {path,token}=view.form;
-        try {await writeTextFile(path,JSON.stringify(data),null);}
-        catch {throw Error("无法写入配置，请重新打开设置后重试");}
-        const result=await titleCall("save",token);
-        if(result.state==="conflict") throw Error("配置已被修改，请重新打开设置");
-        if(result.state==="key") throw Error("请为新地址输入密钥或清除旧密钥");
-        if(result.state==="invalid") throw Error("请检查完整的 HTTPS 地址和密钥。仅本机允许 HTTP");
+        const result=await submitForm(view,data,"save");
         if(result.state!=="saved") throw Error("保存失败，请检查配置目录权限");
         stamp=result.version;
-        const {endpoint,model,rounds,maxChars}=data;
+        const {endpoint,model,rounds,maxChars,protocol}=data;
         const hasKey=!!data.apiKey || (!data.clearKey && view.form.hasKey);
-        Object.assign(view.form,{endpoint,model,rounds,maxChars,hasKey,version:stamp});
+        Object.assign(view.form,{endpoint,model,rounds,maxChars,protocol,hasKey,version:stamp});
         view.clearKey=false;
         if(view.closed) return;
         view.titleFields.apiKey.set_value("");
@@ -147,11 +199,12 @@ function numberField(t,input,label,range) {
 
 export function titleSettings(view) {
   const t=theme(),fields=view.titleFields;
-  const cancel=()=>{if(!view.saving) closeOverlay(view.overlay);};
+  const busy=view.saving || view.testing;
+  const cancel=()=>{if(!busy) closeOverlay(view.overlay);};
   const box=v_flex().w_full().p(20).gap(14).text_size(13).text_color(t.foreground);
   box.child(h_flex().items_center().gap(8)
     .child(div().flex_1().font_semibold().text_size(16).child("自动标题"))
-    .child(action("titles-close","close","","关闭",cancel)));
+    .child(action("titles-close","close","","关闭",cancel).opacity(busy?0.45:1)));
   if(!fields) return box.child(note(t,view.formError||"正在读取配置…"));
   const enabled=view.enabled;
   box.child(h_flex().items_center().gap(8)
@@ -165,6 +218,15 @@ export function titleSettings(view) {
     .child(v_flex().gap(4).child(note(t,"开启后，受管 Codex 和 MiniMax Code 的对话摘录会发送到以下 API。"))
       .child(note(t,"手动命名优先。关闭对话时清除临时标题。")))
     .child(div().h(1).bg(t.border));
+  const selector=h_flex().items_center().gap(8).child(div().w(66).child("API 协议"));
+  for(const [key,label] of Object.entries(protocols)) {
+    selector.child(action("titles-"+key,"",label,key==="auto"?"按完整地址的路径识别协议":label,()=>{
+      if(view.saving || view.protocol===key) return;
+      view.protocol=key;
+      edited(view);
+    },view.protocol===key,t));
+  }
+  box.child(selector);
   for(const [key,label] of [["endpoint","API 地址"],["model","模型"],["apiKey","API Key"]]) {
     box.child(h_flex().gap(8).items_center()
       .child(div().w(66).child(label)).child(field(t,fields[key]))
@@ -173,17 +235,25 @@ export function titleSettings(view) {
           if(view.saving) return;
           fields.apiKey.set_value("");
           view.clearKey=!view.clearKey;
+          edited(view);
         },view.clearKey,t))));
   }
-  return box.child(note(t,"填写完整的 Chat Completions 地址。密钥仅保存在本机。"))
+  const hint=view.protocol==="auto"?"路径以 /responses 结尾时使用 Responses，其余使用 Chat Completions。":
+    "填写完整请求地址，例如 "+(view.protocol==="responses"?"https://api.example.com/v1/responses":"https://api.example.com/v1/chat/completions");
+  return box.child(note(t,hint))
     .child(h_flex().gap(22).items_center()
       .child(numberField(t,fields.rounds,"最近轮数","1–8 轮"))
       .child(numberField(t,fields.maxChars,"标题长度","1–48 字符")))
     .child(div().h(1).bg(t.border))
     .when(!!view.formError,x=>x.child(note(t,view.formError,t.blocked)))
+    .when(!!view.testResult,x=>x.child(note(t,view.testResult,t.accent)))
     .child(h_flex().justify_end().gap(8).items_center()
-      .child(action("titles-cancel","","取消","放弃更改",cancel))
+      .child(action("titles-test","",view.testing?"测试中…":"测试连接",
+        "用模拟对话请求一次标题，可能产生 API 费用。不会保存设置。",cx=>testTitles(view,cx))
+        .opacity(view.saving?0.45:1))
+      .child(div().flex_1())
+      .child(action("titles-cancel","","取消","放弃更改",cancel).opacity(busy?0.45:1))
       .child(action("titles-save","",view.saving?"保存中…":"保存","保存自动标题设置",
         cx=>saveTitles(view,cx),true,t).bg(t.solid).text_color(t.solid_foreground)
-        .hover(x=>x.bg(t.solid).text_color(t.solid_foreground))));
+        .opacity(view.testing?0.45:1).hover(x=>x.bg(t.solid).text_color(t.solid_foreground))));
 }
