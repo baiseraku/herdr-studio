@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 14:37:11 +08:00**
+最后更新 **2026-12-26 14:38:47 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:38:47 +08:00** 自动标题补充功能 `7df929d` 已合入本地 main 并热安装，未推送。「设置 → 自动标题」可选自动识别、Chat Completions 或 Responses，测试连接仅发送固定示例，不保存配置。`bash tests/run.sh`（log/titles-responses.log）、源码和安装版 Herdr 模块及 .cache/settings-smoke 表单加载通过。只更新两份文件，原件在 ~/.config/herdr-app/backups/studio-install-7ee7ff31752f442d8d48b82a00c32b04。466 个文件及 5 个工具已核验，7 个工作区、10 个标签、3 个终端和焦点不变，窗口无报错。接手运行 `git status -sb && node tests/title_settings.cjs`。仅做本地回环测试，实际 API 未调用。
 
 - **2026-12-26 14:37:11 +08:00** 在 `feat/自动更新会话标题` 基于 4a1b716 添加 Responses 和「测试连接」。原有配置默认按完整路径识别协议，自定义路由可手选。`node tests/title_settings.cjs && node tests/titles.cjs && /usr/bin/python3 -B tests/test_titles.py` 通过，含 10 项 Python 测试、真实 JS 到 Python 调用与回环服务，使用合成数据。接手运行 `bash tests/run.sh`。
 
