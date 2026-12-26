@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 14:27:32 +08:00**
+最后更新 **2026-12-26 14:29:32 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:29:32 +08:00** 自动标题功能提交 `bd1870e` 已从 58c81d3 快进合入本地 main，已从 main 热安装，未推送。接手运行 `git status -sb && git log -2 --oneline main && herdr-app status`。合并版全量测试通过，见功能工作树 log/titles-main-suite.log。更新 10 个文件，6 个原文件已备份到 `~/.config/herdr-app/backups/studio-install-8719180bde4c462db814f3347b1312a3`。逐字节验证 466 个文件、5 个工具执行权限及安装版 studio、studio-home、studio-menu 加载均通过。安装前后 Studio 布局、7 个工作区、10 个标签和 3 个终端及焦点一致，窗口无错误。「设置 → 自动标题」当前关闭，未使用真实 API，使用说明见 [TITLES.md](TITLES.md)。
 
 - **2026-12-26 14:27:32 +08:00** 正在将自动标题整合到本地 main 58c81d3。安装器同时保留文件预览和标题依赖，合并两份交接记录。接手执行 `git status -sb`，复测合并结果后快进 main 并热安装，不推送。
 
