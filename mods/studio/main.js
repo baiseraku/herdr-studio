@@ -1,10 +1,8 @@
-import { settingsMenu, initTitleSettings, titleSettings } from "./title_settings.js";
-import { watchTitles, stopTitles } from "./titles.js";
 import { initWorkspaceMenu, workspaceMenu } from "./workspace_menu.js";
 import { observeBranches, startCollection } from "./agent_branch.js";
 import { initTodos } from "./todos.js";
 import { todoHeader } from "./todo_drop.js";
-import { watchSleep, protectEdits } from "./dormancy.js";
+import { watchSleep, protectEdits, syncSleepPage, sleepPage } from "./dormancy.js";
 import { popupFrame } from "./popup.js";
 import { initBranches, branchMenu } from "./branches.js";
 import { syncMirrorGit, watchGit } from "./branch_status.js";
@@ -41,7 +39,6 @@ const sameBox=(a,b)=>a?.width===b.width && a?.height===b.height && a?.top===b.to
 
 export default class Studio extends View {
   init(_,cx) {
-    if(props()?.part==="title-settings") return initTitleSettings(this,props(),cx);
     if(props()?.part==="workspace-menu") return initWorkspaceMenu(this,props(),cx);
     if(props()?.part==="sessions") {
       this.workspaceScroll=ScrollHandle.new();
@@ -254,7 +251,6 @@ export default class Studio extends View {
     if(this.todoDrag?.token && shared("studio.todoGesture")?.token===this.todoDrag.token)
       setShared("studio.todoGesture",null);
     this.todoDrag=null;
-    stopTitles(this);
     this.sleepTimer?.cancel();
     this.gitTimer?.cancel();
     this.branchTimer?.cancel();
@@ -271,7 +267,6 @@ export default class Studio extends View {
     this.filter?.release();
     this.search?.release();
     this.titleInput?.release();
-    for(const field of Object.values(this.titleFields||{})) field.release();
     if(this.flow) {this.flow.closed=true;this.flow.handle?.release();}
     this.generation=(this.generation||0)+1;
     for(const pair of this.sessions.values()) retire(pair);
@@ -290,18 +285,17 @@ export default class Studio extends View {
       .child(div().p(16).text_color(theme().muted).child("正在载入网页…"));
   }
   render(cx) {
-    if(props()?.part==="settings-menu") return popupFrame(settingsMenu(props().overlay));
-    if(props()?.part==="title-settings") return popupFrame(titleSettings(this));
     if(props()?.part==="workspace-menu") return popupFrame(workspaceMenu(this));
     if(props()?.part==="branches") return popupFrame(branchMenu(this));
     if(props()?.part==="controls") return popupFrame(controls(this));
     if(props()?.part==="launch") return popupFrame(launchMenu(this));
     if(props()?.part==="terminal-rail") return rail(this,true);
+    if(props()?.part==="sleep-page") return sleepPage(theme());
     if(props()?.part==="terminal-title") {
-      return todoHeader(this,watchCard(this,terminalHeader().id("studio-terminal-header"),cx),theme());
+      const bar=terminalHeader(syncSleepPage(this,cx)).id("studio-terminal-header");
+      return todoHeader(this,watchCard(this,bar,cx),theme());
     }
     if(props()?.part==="status") {
-      watchTitles(this,cx);
       if(!moving) {
         watchSpaces(this,cx);
         if(!checking()) observeBranches(this,cx);

@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","conversations","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
+const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","conversations","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
 // Exercise the real row callbacks without focusing or typing into a user's terminal.
@@ -147,7 +147,7 @@ function widget() {
 const groups=spaces.map((s,i)=>({...s,id:"group"+i,tabs:["idle","done","working","blocked"].map(
   status=>({id:i+"-"+status,status}))}));
 const buttons=new Map(),menus=[];
-const ui={...bindings,checking:()=>false,layoutOptions:()=>({}),shared:()=>null,focused:()=>null,agents:()=>[],openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
+const ui={...bindings,shared:()=>null,focused:()=>null,agents:()=>[],openOverlay:spec=>menus.push(spec),theme:()=>({}),settings:()=>({dark:false}),spaces:()=>groups,
   icon:name=>{assert(!["workspace","remoteWorkspace"].includes(name));return widget();},
   panes:()=>[],terminals:()=>[],div:widget,v_flex:widget,h_flex:widget,
   action:(key,_icon,_name,_tip,fn)=>{buttons.set(key,fn);return widget().id(key)}};
@@ -193,6 +193,12 @@ const view={folded:new Map([["lab",false]])};
 elements.clear();
 renderTree(view);
 const order=[...elements.keys()];
+const beforeSettings=menus.length;
+buttons.get("settings")();
+assert.equal(menus.length,beforeSettings,"Settings must open Herdr directly");
+assert.equal(commands.at(-1)[0],"app.settings");
+elements.get("a").on_mouse_down({click_count:2});
+assert.deepEqual(commands.at(-1),["tab.rename",{id:"a"}]);
 assert.deepEqual(order.slice(order.indexOf("a"),order.indexOf("a")+3),["a","helper-t2","helper-t3"]);
 assert(elements.get("helper-t3").pl>elements.get("helper-t2").pl);
 assert(!elements.has("helper-t4") && !elements.has("helper-orphan"));
@@ -212,12 +218,7 @@ view.folded.set("local",false);
 core[1].created_ms=111;
 renderTree(view);
 elements.get("a").right({},cx);
-assert.equal(menus.at(-1).props.target.terminal,"t1");
-elements.get("helper-t2").on_mouse_down({},cx);
-renderTree(view);
-buttons.get("helper-title-t2")();
-assert.equal(commands.at(-1)[0],"studio.generate-title-t2-111");
-assert.equal(view.confirmHelper,null);
+assert.deepEqual(menus.at(-1).props,{tab:"tab",target:{id:"a",space:"local"}});
 const count=commands.length;
 renderTree(view);
 elements.get("helper-t2").on_hover(true,cx);
@@ -228,8 +229,6 @@ buttons.get("cancel-helper")();
 assert.equal(commands.length,count);
 function askClose(){
   elements.get("helper-t2").on_mouse_down({},cx);
-  renderTree(view);
-  buttons.get("helper-stop-t2")();
   renderTree(view);
   return buttons.get("end-helper");
 }

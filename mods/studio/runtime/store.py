@@ -228,9 +228,15 @@ def mutate_instance(key, fn):
 
 def sleeping(row):
     mark = row.get("studioSleep") or {}
+    if not isinstance(mark, dict) or "session" not in mark or "sessionId" not in row:
+        return False
+    if mark.get("blankMcode") is True:
+        if row.get("agent") != "mcode" or row["sessionId"] is not None:
+            return False
+    elif not row["sessionId"]:
+        return False
     return (row.get("state") == "paused" and row.get("childPid") == 0
-            and isinstance(mark, dict) and bool(row.get("sessionId"))
-            and mark.get("session") == row["sessionId"]
+            and mark["session"] == row["sessionId"]
             and mark.get("address") == row.get("herdrAddress")
             and mark.get("launcher") == row.get("launcherPid")
             and bool(mark.get("created")))
@@ -335,6 +341,8 @@ def control_socket(instance, action, timeout=8.0, expected=None):
         if expected:
             if action == "hibernate":
                 request["created"] = expected["created"]
+                if expected.get("blankMcode") is True:
+                    request["blankMcode"] = True
             for field in ("sessionId", "childPid"):
                 key = "expected" + field[0].upper() + field[1:]
                 if field in expected or key in expected:

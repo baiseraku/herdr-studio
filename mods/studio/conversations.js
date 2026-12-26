@@ -2,8 +2,8 @@ import { agents, checking, panes, spaces, terminals } from "herdr";
 import { inboxSignature, syncInbox } from "./inbox.js";
 import { visibleSpaces } from "./workspaces.js";
 
-export function titleOf(p,tab,titles) {
-  const raw=tab?.named?tab.name:p?.name||titles?.get(p?.terminal)||p?.title||"";
+export function titleOf(p,tab) {
+  const raw=tab?.named?tab.name:p?.name||p?.title||"";
   const clean=raw.replace(/^[⠂⠐⠒⠔⠦⠶⠷⠿✳✻✽●○◐✢\s]+/u,"").trim();
   return !clean || clean===p?.terminal ? "终端 "+(tab?.index||"") : clean;
 }
@@ -19,7 +19,7 @@ function inboxStatus(status,terminal) {
 
 // Resolve by terminal address, including the machine prefix. A background
 // helper has no pane. Walk from every pane, including unfocused splits.
-export function conversationTree(list,all,core,titles) {
+export function conversationTree(list,all,core) {
   const tabs=new Map(), attached=new Map(), children=new Map();
   for(const space of list) {
     for(const tab of space.tabs) tabs.set(tab.id,{space,tab,helpers:[]});
@@ -37,7 +37,7 @@ export function conversationTree(list,all,core,titles) {
   const busy=status=>status==="working" || status==="blocked";
   for(const [terminal,pane] of attached) {
     const {space,tab,helpers}=tabs.get(pane.tab);
-    const title=tab.panes>1 ? titleOf(pane,{index:tab.index},titles) : titleOf(pane,tab,titles);
+    const title=tab.panes>1 ? titleOf(pane,{index:tab.index}) : titleOf(pane,tab);
     const entry={terminal,pane:pane.pane,status:pane.status,title,
       space:space.name,program:pane.program,active:space.active && tab.active && pane.focused};
     if(busy(pane.status)) running.push(entry);
@@ -48,7 +48,7 @@ export function conversationTree(list,all,core,titles) {
         seen.add(k.address);
         const ownPane=attached.get(k.address);
         const child={terminal:k.address,pane:ownPane?.pane,status:k.status,parent,created:k.created_ms,
-          title:titles?.get(k.address) || k.name || k.title || k.template || k.address,program:k.program,
+          title:k.name || k.title || k.template || k.address,program:k.program,
           space:space.name,helper:true,parentTitle,depth};
         helpers.push(child);
         // A helper kept as a tab has its own activity and descendants there.

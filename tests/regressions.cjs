@@ -60,9 +60,8 @@ loading.s={path:"notes.txt",data:{text:"same"},editor:{set_value:v=>shown=v},pag
 
 (async()=>{
   const {spawnSync}=require('node:child_process');
-  const {stopTitles}=api('titles','stopTitles');
   const {Studio}=api('main','Studio',{
-    stopTitles,View:class {},exec:(cmd,args)=>{const r=spawnSync(cmd,args,{encoding:'utf8'});return {code:r.status,stdout:r.stdout};}
+    View:class {},exec:(cmd,args)=>{const r=spawnSync(cmd,args,{encoding:'utf8'});return {code:r.status,stdout:r.stdout};}
   });
   fs.mkdirSync('.cache',{recursive:true});
   const dir=fs.mkdtempSync('.cache/list-');
@@ -81,7 +80,7 @@ loading.s={path:"notes.txt",data:{text:"same"},editor:{set_value:v=>shown=v},pag
     view.close();
     assert.equal(cancelled,1);
     const {Studio:CloseStudio}=api('main','Studio',{
-      stopTitles,View:class {},
+      View:class {},
       shared:k=>k==="studio.todoGesture"?{token:"tok-1"}:null,
       setShared:(k,v)=>{if(k==="studio.todoGesture") clearedGesture=v;},
       live:()=>true

@@ -37,7 +37,7 @@ const exec=async (cmd,args,opts)=>{
   assert(!args.includes("worktree"));
   return shell(cmd,args,opts.cwd);
 };
-const gitAPI=bundle(["git"],{exec,appHome:()=>"/test"},"locate,branches,dirty,localName,switchBranch");
+const gitAPI=bundle(["git"],{exec,appHome:()=>"/test"},"locate,childRepos,branches,dirty,localName,switchBranch");
 const clicks=new Map(),texts=[];
 const space={id:"s1",name:"Demo",active:true};
 let task;
@@ -97,7 +97,7 @@ function click(view,id,api) {
   };
   const jobs=bundle(["agent_branch"],host,"prepareBranch,abandonBranch,observeBranches,startCollection");
   const status=bundle(["branch_status"],host,"gitScope,chooseRepo,refreshGit,branchHeight");
-  const launch=bundle(["workspaces","launch"],{...host,...jobs},"initLaunch,launchMenu,launchTarget,workspaceFolder");
+  const launch=bundle(["workspaces","launch"],{...host,...jobs,childRepos:gitAPI.childRepos},"initLaunch,launchMenu,launchTarget,workspaceFolder");
   const api=bundle(["branch_visibility","branch_ui","branches"],{...host,...gitAPI,...status,...jobs,...launch},"initBranches,branchMenu");
   const view={};
   cx.timer.every=(ms,fn)=>{assert.equal(ms,60000);collect=async()=>{now+=61000;fn(cx);await task;};return {};};
@@ -233,6 +233,56 @@ function click(view,id,api) {
   assert.equal(git("worktree","list","--porcelain").match(/^worktree /gm).length,2);
   assert.deepEqual(jobsNow()[0].owners,["a","b"]);
 
+  // The first pane has entered A. The workspace must still offer sibling B.
+  focus.cwd=repo;
+  const chooseFolder=async (folder,rootPath=root)=>{
+    const menu={};
+    launch.initLaunch(menu,{space:space.id,machine},cx);
+    await task;
+    const draw=()=>{clicks.clear();texts.length=0;launch.launchMenu(menu);};
+    draw();
+    assert(clicks.has("launch-repo"),"missing repository picker");
+    clicks.get("launch-repo")({},cx);
+    await task;
+    draw();
+    assert.equal(menu.root,rootPath);
+    assert(texts.includes("工作区根目录"));
+    assert(!texts.includes("alias"));
+    assert.equal(texts.includes("nested"),rootPath===repo);
+    const index=folder===rootPath?0:menu.picker.names.indexOf(path.basename(folder))+1;
+    assert(index || folder===rootPath);
+    clicks.get("launch-folder-"+index)({},cx);
+    draw();
+    assert.equal(menu.folder,folder);
+    assert(texts.includes(folder));
+    return menu;
+  };
+  fs.symlinkSync(repo,path.join(root,"alias"));
+  git("init","-b","inner",path.join(repo,"nested"));
+  await chooseFolder(second);
+  clicks.get("launch-test")({},cx);
+  assert.deepEqual(runs.pop(),["tab.new",{space:space.id,folder:second,argv:["example","--dev"]}]);
+  await chooseFolder(second);
+  clicks.get("launch-branch")();
+  const chosen=opened.pop();
+  assert.equal(chosen.workspace.folder,second);
+  const branchView={};
+  api.initBranches(branchView,chosen,cx);
+  await task;
+  assert.equal(branchView.info.repo.branch,"other");
+  assert.equal(focus.cwd,repo);
+  assert.equal(git("branch","--show-current"),"main");
+  await chooseFolder(root);
+  clicks.get("launch-terminal")();
+  assert.deepEqual(runs.pop(),["tab.new",{space:space.id,folder:root}]);
+  // Even a Git root can contain another directly checked-out repository.
+  state.set("studio.workspaceRoots",{s1:{titleFolder:repo,folder:root}});
+  await chooseFolder(path.join(repo,"nested"),repo);
+  clicks.get("launch-terminal")();
+  assert.equal(runs.pop()[1].folder,path.join(repo,"nested"));
+  state.delete("studio.workspaceRoots");
+  delete focus.cwd;
+  fs.unlinkSync(path.join(root,"alias"));
   const plus={};
   launch.initLaunch(plus,{space:space.id,machine},cx);
   await task;
@@ -339,6 +389,9 @@ function click(view,id,api) {
   git("remote","add","origin","https://example.invalid/repo");
   git("update-ref","refs/remotes/origin/fix/test","HEAD");
   machine="lab";
+  await chooseFolder(repo);
+  clicks.get("launch-terminal")();
+  assert.deepEqual(runs.pop(),["tab.new",{space:space.id,folder:repo}]);
   const remote=await popup();
   await choose(remote,"refs/remotes/origin/fix/test");
   const tracked=await start(remote);

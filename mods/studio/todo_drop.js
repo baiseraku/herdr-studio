@@ -35,7 +35,7 @@ function verifyTodo(target) {
   const sleep=shared("studio.agentSleep")?.[id];
   const op=shared("studio.sleepOperation");
   if((sleep?.created===created && sleep?.sleeping) ||
-    (op?.key===id+"@"+created && op.until>Date.now())) return "请先打开这个对话，等它唤醒后再拖入";
+    (op?.key===id+"@"+created && op.until>Date.now())) return "请先在会话页点「唤醒」，恢复后再拖入";
   if(!current || !created || current.created!==created || current.app!==app) return "对话已变化，请重新拖入";
   if(current.shell || !app || !current.live || id.startsWith("-")) return "只能填入在线 Agent 对话";
   if(!current.ready) return "对话正在工作或等待确认，请稍后再试";

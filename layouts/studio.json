@@ -23,12 +23,6 @@
     "studio"
   ],
   "options": {
-    "auto_titles": {
-      "kind": "switch",
-      "label": "自动标题",
-      "description": "发送最近对话摘录到独立 API。请先在左下角「设置 → 自动标题」中配置。",
-      "default": false
-    },
     "texture": {
       "kind": "choice",
       "label": "背景纹理",
@@ -149,35 +143,52 @@
               }
             },
             {
-              "id": "terminal",
-              "type": "block",
-              "background": "surface",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "gap": 1,
+              "id": "session-body",
+              "type": "stack",
+              "active": "terminal",
+              "min": 90,
+              "children": [
+                {
+                  "id": "terminal",
+                  "type": "block",
                   "background": "surface",
-                  "border": {
-                    "width": 1,
-                    "color": "surface"
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 1,
+                      "background": "surface",
+                      "border": {
+                        "width": 1,
+                        "color": "surface"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "focus_lone": false,
+                      "veil": 0.15,
+                      "lone": false,
+                      "header": {
+                        "content": {
+                          "mod": "sheet-pane"
+                        },
+                        "program_background": true,
+                        "height": 32
+                      }
+                    }
                   },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "focus_lone": false,
-                  "veil": 0.15,
-                  "lone": false,
-                  "header": {
-                    "content": {
-                      "mod": "sheet-pane"
-                    },
-                    "program_background": true,
-                    "height": 32
+                  "min": 90
+                },
+                {
+                  "id": "sleep-page",
+                  "type": "block",
+                  "background": "surface",
+                  "content": {
+                    "mod": "studio",
+                    "props": { "part": "sleep-page" }
                   }
                 }
-              },
-              "min": 90
+              ]
             }
           ]
         },

@@ -57,13 +57,17 @@ def mcode_runtime(env):
     ).expanduser().resolve())
 
 
+def mcode_database(row):
+    db = Path(row["runtime"]) / "v2/sqlite/runtime-state.sqlite"
+    return closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.3))
+
+
 def mcode_title(row):
     sid = row.get("sessionId")
     if not sid or not re.fullmatch(r"mvs_[0-9a-f]{32}", sid):
         return None
     root = Path(row["runtime"]) / "v2"
-    db = root / "sqlite/runtime-state.sqlite"
-    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.3)) as conn:
+    with mcode_database(row) as conn:
         saved_row = conn.execute(
             """SELECT title, history_relative_dir FROM local_runtime_sessions
             WHERE session_id=? AND workspace_dir=? AND status='idle' AND archived=0""",
@@ -181,7 +185,36 @@ def saved(row):
     return bool(mcode_title(row))
 
 
-def empty_prompt(agent, text, title=None):
+def _mcode_footer(lines, title, row, blank):
+    footer = lines[-1]
+    if blank:
+        # A missing SessionStart alone does not prove the user is on the welcome page.
+        return (not title and lines[0].startswith("███╗   ███╗")
+                and any(s.startswith("╭─") for s in lines[:-4])
+                and any(s.startswith("╰─") and s.endswith("╯") for s in lines[:-4])
+                and "◇" not in footer and " │ " in footer and "✦ " in footer)
+    if not title or not footer.startswith("◇ "):
+        return False
+    shown, sep, _ = footer[2:].partition(" │")
+    if not sep:
+        return False
+    if not shown.endswith("…"):
+        return shown == title
+    # A narrow terminal may elide a long title. Check the visible prefix against
+    # all unarchived siblings, never infer a session ID from screen text.
+    prefix = shown[:-1].rstrip()
+    if not row or not prefix or not title.startswith(prefix):
+        return False
+    with mcode_database(row) as conn:
+        matches = conn.execute(
+            """SELECT session_id, title FROM local_runtime_sessions
+            WHERE workspace_dir=? AND archived=0 AND substr(title,1,?)=? LIMIT 2""",
+            (row["cwd"], len(prefix), prefix),
+        ).fetchall()
+    return matches == [(row["sessionId"], title)]
+
+
+def empty_prompt(agent, text, title=None, *, row=None, blank=False):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if agent == "codex":
         prompt = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("›")), -1)
@@ -197,16 +230,15 @@ def empty_prompt(agent, text, title=None):
         )
     if len(lines) < 4:
         return False
+    if agent == "mcode":
+        return bool(re.fullmatch(r"─+", lines[-4]) and re.fullmatch(r"─+", lines[-2])
+                    and re.fullmatch(r"› {1,2}Ask Mcode to do anything", lines[-3])
+                    and _mcode_footer(lines, title, row, blank))
     for i in range(len(lines) - 2, max(0, len(lines) - 7), -1):
         if not lines[i - 1].startswith("──") or not lines[i + 1].startswith("──"):
             continue
         footer = " ".join(lines[i + 2:])
-        if agent == "agy":
-            return lines[i] == ">" and "? for shortcuts" in footer
-        return bool(
-            re.fullmatch(r"› {1,2}Ask Mcode to do anything", lines[i])
-            and title and "◇ " + title + " │" in footer
-        )
+        return agent == "agy" and lines[i] == ">" and "? for shortcuts" in footer
     return False
 
 
@@ -292,4 +324,8 @@ def resume_args(agent, args, sid):
             return None
         if key != option:
             result.extend([key, value])
+        elif sid is None:
+            return None  # Never replay a --session invocation as a new conversation.
+    if agent == "mcode" and sid is None:
+        return result
     return [*result, option, sid]

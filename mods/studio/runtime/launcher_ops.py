@@ -216,31 +216,43 @@ def settle_pending_stop(launcher):
     return True
 
 
+def can_sleep_blank(launcher, row):
+    return (launcher.agent == "mcode" and row.get("agent") == "mcode"
+            and "sessionId" in row and row["sessionId"] is None
+            and row.get("cwd") == launcher.cwd and os.path.isdir(launcher.cwd)
+            and history.resume_args("mcode", launcher.args, None) is not None)
+
+
 def hibernate(launcher, row, request):
     orig_sid = row.get("sessionId")
     if launcher.agent == "agy":
         row = dict(row, sessionId=history.agy_id(launcher.child.pid))
     sid = row.get("sessionId")
-    if (launcher.paused or row.get("state") != "running" or not sid or not request.get("created")
+    blank = request.get("blankMcode") is True
+    if blank and (not can_sleep_blank(launcher, row) or "expectedSessionId" not in request):
+        return "expectation_mismatch"
+    if (launcher.paused or row.get("state") != "running" or not request.get("created")
             or row.get("childPid") != launcher.child.pid
             or request.get("expectedChildPid") != launcher.child.pid
             or request.get("expectedSessionId") != sid
-            or launcher.child.poll() is not None or not history.saved(row)):
+            or launcher.child.poll() is not None or (not blank and not history.saved(row))):
         return "expectation_mismatch"
     if launcher.agent == "codex":
         if launcher._codex_resume_args(row.get("cwd") or launcher.cwd, sid) is None:
             return "expectation_mismatch"
-    elif not history.resume_args(launcher.agent, launcher.args, sid):
+    elif history.resume_args(launcher.agent, launcher.args, sid) is None:
         return "expectation_mismatch"
     if launcher.agent == "mcode" and store.lookup_instance(launcher.instance) != row:
         return "conversation_changed"
-    if launcher.osc_token:
+    if launcher.osc_token and not blank:
         launcher._emit_resume_for(row, sid)
     sleep_row = dict(
         row, childPid=0, state="paused",
         studioSleep=dict(created=request["created"], session=sid,
                          address=launcher.address, launcher=os.getpid()),
     )
+    if blank:
+        sleep_row["studioSleep"]["blankMcode"] = True
     valid_sids = {sid, None} if (launcher.agent == "agy" and orig_sid is None) else {sid}
     if not launcher._stop_child(4.0):
         launcher._stop_pending = dict(
@@ -264,8 +276,12 @@ def hibernate(launcher, row, request):
 
 def wake(launcher, row, request):
     if (not launcher.paused or launcher.sleep_row != row or not store.sleeping(row)
-            or row.get("sessionId") != request.get("expectedSessionId")
-            or not history.saved(row)):
+            or "expectedSessionId" not in request or row.get("sessionId") != request["expectedSessionId"]):
+        return "not_stopped"
+    if row["studioSleep"].get("blankMcode") is True:
+        if not can_sleep_blank(launcher, row):
+            return "not_stopped"
+    elif not history.saved(row):
         return "not_stopped"
     sid = row["sessionId"]
     cwd = row.get("cwd") or launcher.cwd
@@ -276,7 +292,7 @@ def wake(launcher, row, request):
         wait_s = 0.5
     else:
         args = history.resume_args(launcher.agent, launcher.args, sid)
-        if not args:
+        if args is None:
             return "unsupported_args"
         wait_s = 1.0
     prev_child = launcher.child

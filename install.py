@@ -19,6 +19,23 @@ ICON = Path('/Applications/Herdr.app/Contents/Resources/Herdr.icns')
 
 # Only retire unmodified assets shipped by earlier Studio releases.
 RETIRED = {
+    'titles.js': {
+        '8429abace8f35a02627fd9a315b80a6420cca93e5f1b51f8d6d17f07009178bf',
+        'f4c996c2611724e221da989a5b92cabfc3bb65a0632238d46a0232dff3126ac1',
+    },
+    'title_settings.js': {
+        '4fa4f367f08b72bdb0aeeb2b65303e6b6d580165526c4defcad0847082dedb1e',
+        '51b242d6819b310a78494cadd1ec1112cfbf3859d3826ea21d0c030a9b7106a7',
+        'f5c85041256db75b4173ac59de81f3da0ba1ec36a09809fb4753d62cc58a8f26',
+    },
+    'runtime/titles.py': {
+        'a3e4bf34adb0f06d09492c584f4c08d28fc0306f9312c338809a5bbe9bb7e786',
+        'de832508195742493e2e6b312aa9d6b50f36b9f34ab8d304ee91ae7f1b5b2eb2',
+        'fc32061b4888267ebd16919b17d11bfc7276b7acb08f4516683606d59a3d7916',
+    },
+    'runtime/title_history.py': {
+        '8c3f1337582ba1f1a2a12d1893411a1dab0e9d48349b2d43b7f8ea188d67bc03',
+    },
     'worktrees.js': {
         'b323743fe8300c7a6c4966b4044ba3736543621ca8a47ba8340d13c278522789',
         'f72e0ca338cb80ccbff56629e10fc4f35f22654d4d4cd640f68e76ce820b38c5',
@@ -221,8 +238,7 @@ def deploy(home, files, tools=()):
                 'slides.py','table.py','transfer.py','transfer_io.py','reply_files.py','reply_stat.py')}
     required.update(module/'runtime'/name for name in (
         '__init__.py','store.py','helper_options.py','history.py','reply.py','osc_resume.py','launcher.py',
-        'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py',
-        'titles.py','title_history.py'))
+        'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():
         if not source.is_file():

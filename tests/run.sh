@@ -12,8 +12,8 @@ python3 -B tests/test_transfer.py
 python3 -B tests/test-mirror-save.py
 python3 -B tests/test_slides.py
 python3 -B tests/test_icons.py
-python3 -B tests/test_titles.py
 python3 -B tests/test_runtime_dormancy.py
+python3 -B tests/test_mcode_sleep.py
 python3 -B tests/test_runtime_ctl.py
 python3 -B tests/test_runtime_resume_backoff.py
 python3 -B tests/test_runtime_osc_resume.py

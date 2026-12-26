@@ -221,6 +221,7 @@ class ManagedLauncher:
             current = self.sleep_row if self.sleep_row is not None else row
             return dict(
                 ok=not error, error=error, launcherPid=os.getpid(),
+                canSleepBlank=ops.can_sleep_blank(self, current),
                 sessionId=current.get("sessionId"),
                 childPid=self.child.pid if alive else None,
                 status="running" if alive else "stopped",

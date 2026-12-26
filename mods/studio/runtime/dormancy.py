@@ -1,5 +1,4 @@
 """Studio sleep/wake controller for managed local Codex, agy and mcode sessions."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -86,36 +85,14 @@ def match_instance(term, rows, codex_home=None):
     return None
 
 
-def session_tag(row):
-    if row.get("agent") not in ("codex", "mcode") or not row.get("sessionId"):
-        return None
-    identity = [row["agent"], row.get("instanceId"), row["sessionId"]]
-    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-
-
-def title_helper(term, row):
-    # Keep/detach can remove the parent link. A template launch records
-    # helperOptions even if the dispatcher did not override any options.
-    return bool(term.get("parent") or term.get("template") in ("codex", "mcode", "agy")
-                or row.get("helperOptions") is not None)
-
-
-def scan(sessions=None, helpers=None):
+def scan():
     rows = records()
     codex_home = str(store.codex_home_path().resolve())
     result = {}
     for term in listing():
-        row = match_instance(term, rows, codex_home)
-        if not row:
-            continue
-        address = term["address"]
-        if not term.get("parent"):
-            result[address] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
-        if sessions is not None:
-            if not title_helper(term, row):
-                sessions[address] = session_tag(row)
-            elif helpers is not None:
-                helpers[address] = dict(created=term["created_ms"], session=session_tag(row))
+        row = match(term, rows, codex_home)
+        if row:
+            result[term["address"]] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
     return result
 
 
@@ -158,9 +135,11 @@ def empty_prompt(address, row, title=None):
     require(screen.get("how") == "screen" and screen.get("complete"), "无法确认输入栏")
     text = screen["text"]
     agent = row.get("agent", "codex")
-    if agent == "mcode" and title is None:
+    blank = agent == "mcode" and row.get("sessionId") is None
+    if agent == "mcode" and not blank and title is None:
         title = history.mcode_title(row)
-    require(history.empty_prompt(agent, text, title), "未确认原会话或输入栏有草稿")
+    require(history.empty_prompt(agent, text, title, row=row, blank=blank),
+            "未确认空白欢迎页或输入栏有草稿" if blank else "未确认原会话或输入栏有草稿")
 
 
 def connected(address, created):
@@ -190,13 +169,30 @@ def _interpreter_flags(exe):
     return _INTERPRETER_SAFE_FLAGS.get(name)
 
 
-def _allowed_tool_command(command):
+def _mcode_tool(argv, runtime):
+    if len(argv) == 2 and Path(argv[0]).name == "node" and _interpreter_flags(argv[0]) is not None:
+        if argv[1] == str(Path.home() / ".local/share/herdr-mcp-lite/server.js"):
+            return True
+        official = Path(runtime) / "v2/plugin-cache/official"
+        return bool(re.fullmatch(re.escape(str(official)) +
+                                 r"/sha256-tree-v1-[0-9a-f]{64}/server/mcode-browser\.mjs", argv[1]))
+    # macOS ps reports the framework executable, not the python3 symlink.
+    return (len(argv) == 3 and argv[1] == "-u" and bool(re.fullmatch(
+        r"/Library/Developer/CommandLineTools/Library/Frameworks/Python3\.framework/Versions/"
+        r"\d+\.\d+/Resources/Python\.app/Contents/MacOS/Python", argv[0]))
+        and bool(re.fullmatch(r"/Applications/Ferret\.app/Contents/Resources/"
+                              r"(?:manage|remote|preview)_mcp/server\.py", argv[2])))
+
+
+def _allowed_tool_command(command, mcode_runtime=None):
     try:
         argv = shlex.split(command)
     except ValueError:
         return False
     if not argv:
         return False
+    if mcode_runtime and _mcode_tool(argv, mcode_runtime):
+        return True
     if _abs_clean(argv[0]) and _TOOL_BIN_RE.search(argv[0]):
         return True
     idx = 0
@@ -231,7 +227,7 @@ def _allowed_tool_command(command):
     return _abs_clean(script) and bool(_TOOL_SCRIPT_RE.search(script))
 
 
-def tools_only(child):
+def tools_only(child, mcode_runtime=None):
     data = subprocess.check_output(["/bin/ps", "-axww", "-o", "pid=,ppid=,command="],
                                    timeout=2, text=True, errors="replace")
     tasks = {}
@@ -245,7 +241,7 @@ def tools_only(child):
         if parent in direct:
             raise Refused("检测到后台子进程")
         if parent == child:
-            require(_allowed_tool_command(command), "检测到后台命令或未知工具")
+            require(_allowed_tool_command(command, mcode_runtime), "检测到后台命令或未知工具")
 
 
 def check(row, created, auto, terms=None, title=None):
@@ -253,7 +249,7 @@ def check(row, created, auto, terms=None, title=None):
     term = verify_foreground(address, created, row, auto, terms=terms)
     require(not connected(address, created), "正在使用 Ferret 自由通信")
     background(address)
-    tools_only(row["childPid"])
+    tools_only(row["childPid"], row.get("runtime") if row.get("agent") == "mcode" else None)
     empty_prompt(address, row, title=title)
     latest = verify_foreground(address, created, row, auto)
     require(all(term.get(k) == latest.get(k) for k in ("turn", "status_ms")))
@@ -275,9 +271,16 @@ def operate(action, address, created):
     if row.get("agent") == "agy" and row.get("childPid"):
         row["sessionId"] = history.agy_id(row["childPid"])
     title = None
-    if row.get("agent") == "mcode":
+    blank = row.get("agent") == "mcode" and row.get("sessionId") is None
+    if blank:
+        if action == "wake":
+            require(store.sleeping(row) and row["studioSleep"].get("blankMcode") is True)
+        else:
+            require(term.get("turn") == 1 and (term.get("status") or {}).get("state") == "idle",
+                    "未登记会话 ID，无法确认是新对话")
+    elif row.get("agent") == "mcode":
         cwd = row.get("cwd")
-        title = history.mcode_title(row) if cwd and Path(cwd).is_dir() and row.get("sessionId") else None
+        title = history.mcode_title(row) if cwd and Path(cwd).is_dir() else None
         require(bool(title), "未确认已保存的原会话，暂不操作")
     else:
         require(history.saved(row), "未确认已保存的原会话，暂不操作")
@@ -293,9 +296,12 @@ def operate(action, address, created):
         return
     require(not store.sleeping(row) and status["status"] == "running")
     check(row, created, action == "auto", terms=terms, title=title)
+    if blank:
+        require(status.get("canSleepBlank") is True,
+                "此启动器不支持空白对话休眠，请新建对话或发送首条消息后再试")
     if action == "check":
         return
-    result = store.control_socket(instance, "hibernate", 9.0, dict(row, created=created))
+    result = store.control_socket(instance, "hibernate", 9.0, dict(row, created=created, blankMcode=blank))
     require(result.get("ok") and result.get("sessionId") == sid and not result.get("childPid"),
             "未能确认会话身份或停止进程，已取消休眠")
 
@@ -304,10 +310,6 @@ def main(args):
     try:
         if args == ["scan"]:
             return dict(ok=True, items=scan())
-        if args == ["scan-titles"]:
-            sessions, helpers = {}, {}
-            items = scan(sessions, helpers)
-            return dict(ok=True, items=items, sessions=sessions, helpers=helpers)
         action, address, created = args
         if action == "check":
             operate(action, address, int(created))

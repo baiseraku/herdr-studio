@@ -1,4 +1,5 @@
-import { pendingSpaces, removePending, startPending, workspaceFolder, workspaceTitle } from "./workspaces.js";
+import { childRepos } from "./git.js";
+import { pendingSpaces, removePending, startPending, workspaceFolder, workspaceRoot, workspaceTitle } from "./workspaces.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { abandonBranch, prepareBranch } from "./agent_branch.js";
@@ -46,6 +47,7 @@ export function initLaunch(view,options,cx) {
   if(!space) return;
   // Keep the path visible in the menu and the path used by tab.new identical.
   view.folder=workspaceFolder(space,panes());
+  view.root=workspaceRoot(space)||view.folder;
   const cached=agentCache.get(view.machine||"");
   if(cached && Date.now()-cached.at<agentCacheTtl) {
     view.agents=cached.agents;
@@ -62,6 +64,45 @@ export function initLaunch(view,options,cx) {
     view.loaded=true;
     if(!view.closed) cx.notify();
   });
+}
+
+function pickRepo(view,cx) {
+  if(view.closed || view.started || view.picker || !launchTarget(view)) return;
+  const picker=view.picker={names:[],loading:true};
+  cx.notify();
+  cx.spawn(async cx=>{
+    try {
+      picker.names=await childRepos({cwd:view.root,on:view.machine||null});
+    } catch {
+      picker.error="无法读取子仓库，请检查目录或连接";
+    } finally {
+      picker.loading=false;
+      if(!view.closed && view.picker===picker) cx.notify();
+    }
+  });
+}
+
+function repoMenu(menu,view,row,t) {
+  const picker=view.picker;
+  const back=cx=>{view.picker=null;cx.notify();};
+  const list=v_flex().id("launch-folders").flex_1().min_h(0).overflow_y_scrollbar();
+  for(const [i,name] of [null,...picker.names].entries()) {
+    const path=name?view.root.replace(/\/+$/,"")+"/"+name:view.root;
+    const active=view.folder===path;
+    list.child(row("launch-folder-"+i,icon(name?"repo":"root",16,active?t.accent:t.muted),
+      name||"工作区根目录",(_,cx)=>{
+        if(view.closed || view.picker!==picker || !launchTarget(view)) return;
+        view.folder=path;
+        back(cx);
+      },active?"已选择":"").tooltip(path));
+  }
+  const message=picker.loading?"正在读取子仓库…":picker.error||(!picker.names.length?"没有直接子仓库":"");
+  if(message) list.child(div().px(10).py(7).text_size(12).text_color(t.muted).child(message));
+  return menu.h(Math.min(380,105+34*Math.max(3,picker.names.length+1)))
+    .child(row("launch-back",icon("back",16,t.muted),"返回新对话",(_,cx)=>back(cx)))
+    .child(div().h(24).flex_none().px(10).text_size(12).text_color(t.muted)
+      .truncate().text_ellipsis_start().tooltip(view.root).child(view.root))
+    .child(list);
 }
 
 function pickBranch(view) {
@@ -123,14 +164,15 @@ export function launchMenu(view) {
   const menu=v_flex().id("studio-launch").w_full().min_h(0).p(6).bg(t.popover)
     .text_size(13).text_color(t.foreground).track_focus(view.handle);
   if(!space) return menu.h(52).justify_center().px(12).child("目标工作区已关闭");
+  if(view.picker) return repoMenu(menu,view,row,t);
   const title=workspaceTitle(space,panes());
   const selection=view.selection;
   if(view.preparing) return menu.h(80).justify_center().px(12).child("正在准备分支…");
   if(selection && !view.valid()) return menu.h(60).px(10).child("对话已变化，请重新选择分支");
   const path=selection?"分支 · "+selection.name:view.folder||"主目录";
-  const limit=selection?6:view.folder?8:9;
+  const limit=selection?6:view.folder?7:9;
   return menu.h(selection?380:109+34*Math.max(1,Math.min(limit,agents.length))+
-      (view.folder?34:0)+(space.pending?34:0))
+      (view.folder?68:0)+(space.pending?34:0))
     .on_key_down((e,cx)=>{
       if(e.modifiers.control || e.modifiers.platform || e.modifiers.alt || !/^[1-9]$/.test(e.key)) return;
       const agent=agents[Number(e.key)-1];
@@ -144,8 +186,9 @@ export function launchMenu(view) {
     .when(!!(selection?.row.current || selection?.row.occupied),x=>x.child(
       div().px(10).py(5).text_size(12).text_color(t.muted).child("同一分支的对话共享文件和未提交的修改")))
     .when(!!view.error,x=>x.child(div().px(10).py(5).text_size(12).text_color(t.blocked).child(view.error)))
-    .when(!selection && !!view.folder,x=>x.child(row("launch-branch",icon("branch",16,t.accent),
-      "选择分支",()=>pickBranch(view),"新对话")))
+    .when(!selection && !!view.folder,x=>x
+      .child(row("launch-repo",icon("repo",16,t.accent),"选择仓库",(_,cx)=>pickRepo(view,cx)))
+      .child(row("launch-branch",icon("branch",16,t.accent),"选择分支",()=>pickBranch(view))))
     .child(v_flex().id("studio-agents").flex_1().min_h(0).overflow_y_scrollbar()
       .children(agents.map((a,i)=>row("launch-"+a.key,programIcon(a,16,t.foreground),a.name,
         (_,cx)=>start(view,a,cx),i<9?String(i+1):"")))

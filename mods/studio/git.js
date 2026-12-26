@@ -103,6 +103,17 @@ async function mirrorGit(cwd,data) {
 
 // A folder such as DSH can contain several independent repositories.
 // Only inspect direct children, without following links or searching recursively.
+export async function childRepos(scope) {
+  const script='for d in */; do [ ! -L "${d%/}" ] && [ -e "$d.git" ] && printf "%s\\0" "${d%/}"; done; exit 0';
+  let result;
+  try {
+    result=await exec("sh",["-c",script],{cwd:scope.cwd,on:scope.on,timeout:8000});
+  } catch {
+    throw Error("无法扫描子目录中的 Git 仓库");
+  }
+  return output(result).split("\0").filter(Boolean).sort();
+}
+
 export async function locate(scope,choice,details=false,binding,query) {
   const mirrorReq={op:query?"review":details?"menu":"summary",choice,binding,query};
   if(!scope.on && (binding || await hasFerretMarker(scope.cwd))) {
@@ -117,14 +128,7 @@ export async function locate(scope,choice,details=false,binding,query) {
     }
     return {repo};
   }
-  const script='for d in */; do [ ! -L "${d%/}" ] && [ -e "$d.git" ] && printf "%s\\0" "${d%/}"; done; exit 0';
-  let result;
-  try {
-    result=await exec("sh",["-c",script],{cwd:scope.cwd,on:scope.on,timeout:8000});
-  } catch {
-    throw Error("无法扫描子目录中的 Git 仓库");
-  }
-  const folders=output(result).split("\0").filter(Boolean).sort();
+  const folders=await childRepos(scope);
   if(!folders.includes(choice)) return {folders};
   const cwd=scope.cwd.replace(/\/$/,"")+"/"+choice;
   const selected=await repository({cwd,on:scope.on});

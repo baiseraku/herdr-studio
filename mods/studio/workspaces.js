@@ -193,6 +193,12 @@ export function workspaceFolder(space,all) {
   return liveFolder(space,all) || shared(rootsKey)?.[space.id]?.folder || space.folder;
 }
 
+// The picker stays anchored even when the first pane enters a child checkout.
+export function workspaceRoot(space) {
+  const saved=shared(rootsKey)?.[space.id];
+  return saved?.titleFolder || originalFolder(space,space.folder) || saved?.folder;
+}
+
 // The title follows the chosen folder, independently of the launch cwd and
 // Herdr's automatic repo/branch label. Only explicit renames take precedence.
 function titleFolder(space,saved,cwd,branches) {

@@ -1,4 +1,3 @@
-import { visibleTitles } from "./titles.js";
 import { openWorkspaceMenu } from "./workspace_menu.js";
 import { workspaceLabel, workspaceCards } from "./workspace_motion.js";
 import { todoTab } from "./todo_drop.js";
@@ -45,17 +44,6 @@ function closeHelper(view,item) {
 function helperConfirmation(view,item,t) {
   const pending=view.confirmHelper;
   const cancel=()=>{view.confirmHelper=null;};
-  if(pending.menu) {
-    return v_flex().id("helper-menu-"+item.terminal).flex_none().mx(5).p(5).rounded(8)
-      .bg(t.popover).shadow_sm().on_mouse_down_out((_,cx)=>{cancel();cx.notify();})
-      .child(frameAction(t,"helper-title-"+item.terminal,"edit","生成标题","用独立 API 生成一次侧栏标题",()=>{
-        cancel();
-        run("studio.generate-title-"+item.terminal+"-"+item.created);
-      }))
-      .child(frameAction(t,"helper-stop-"+item.terminal,"stopHelper","关闭子对话…","确认关闭子对话",()=>{
-        view.confirmHelper=item;
-      }));
-  }
   const warning=stateLabel(item.status)||"在线";
   return v_flex().id("confirm-helper-"+item.terminal).flex_none().mx(5).p(8).gap(5)
     .rounded(8).bg(t.surface).shadow_sm().text_size(12)
@@ -84,11 +72,7 @@ function helperRow(view,item,t,colors,indent,buttonInset,actionWidth) {
       else if(view.overHelper===item.terminal) view.overHelper=null;
       cx.notify();
     })
-    .on_mouse_down("right",(_,cx)=>{
-      cx.stop_propagation();
-      view.confirmHelper={...item,menu:/^t[a-z0-9]+$/.test(item.terminal)};
-      cx.notify();
-    })
+    .on_mouse_down("right",(_,cx)=>{cx.stop_propagation();ask();cx.notify();})
     .child(div().flex_none().w(10).h(12).mb(11).border_l(1).border_b(1).rounded_bl(4).border_color(t.dim))
     .child(programIcon(item.program,14,t.muted))
     .child(div().flex_1().min_w(0).truncate().child(item.title))
@@ -159,7 +143,7 @@ export function brand() {
       ()=>run("studio.preview")));
 }
 
-export function terminalHeader() {
+export function terminalHeader(sleeping=false) {
   const t=theme(), f=focused(), all=panes(), p=all.find(x=>x.pane===f?.pane);
   const raw=spaces().find(x=>x.active);
   const space=raw && visibleSpaces([raw],all)[0];
@@ -169,16 +153,20 @@ export function terminalHeader() {
       .child(div().flex_1().truncate().font_semibold().child(space?.name||"工作区"));
   }
   const name=p?.program?.name||p?.app||"终端";
-  const state=stateLabel(p?.status);
+  const state=sleeping?"":stateLabel(p?.status);
+  const siblings=sleeping && p?all.filter(x=>x.tab===p.tab):[];
+  const next=siblings.length>1?siblings[(siblings.indexOf(p)+1)%siblings.length]:null;
   return header().child(programIcon(p?.program,17,t.accent))
     .child(div().flex_none().font_semibold().child(name))
     .child(div().flex_1().truncate().text_color(t.muted).child(titleOf(p,tab)))
+    .when(!!next,x=>x.child(action("next-pane","nextTab","","切换到下一个分屏",
+      ()=>run("pane.focus",{pane:next.pane}))))
     .when(!!state,x=>x.child(h_flex().flex_none().items_center().gap(5).text_size(12).text_color(t.muted)
       .child(div().size(6).rounded_full().bg(t[p.status]||t.dim)).child(state)))
     .when(!!p,x=>x.child(action("split","split","","向右拆分终端",
       ()=>run("pane.split",{direction:"right",pane:p.pane}))))
     .when(!!tab,x=>x.child(action("options","options","","管理当前对话",()=>menu("tab",
-      {id:tab.id,space:f?.space??space?.id,terminal:p?.terminal}))));
+      {id:tab.id,space:f?.space??space?.id}))));
 }
 
 export function sidebar(view,cx) {
@@ -191,8 +179,7 @@ export function sidebar(view,cx) {
     if(!prev || paneRank(x)>paneRank(prev)) paneByTab.set(x.tab,x);
   }
   const colors=sidebarColors(pref.dark,t);
-  const core=terminals(), titles=visibleTitles(core);
-  const {tabs,running,conversations}=conversationTree(list,all,core,titles);
+  const {tabs,running,conversations}=conversationTree(list,all,terminals());
   const sleep=sleepRows();
   const current=focused()?.terminal;
   view.focusedHelper=current;
@@ -238,14 +225,14 @@ export function sidebar(view,cx) {
     for(const tab of s.tabs) {
       card.height+=35;
       const p=paneByTab.get(tab.id);
-      const active=s.active && tab.active, title=titleOf(p,tab,titles);
+      const active=s.active && tab.active, title=titleOf(p,tab);
       const row=sleep.get(p?.terminal);
       const detail=[title,p?.program?.name,row?.sleeping?"已休眠":stateLabel(tab.status)].filter(Boolean).join(" · ");
       group.child(todoTab(view,h_flex().id(tab.id).h(33).flex_none().items_center().gap(rowGap)
         .pl(indent).pr(tab.status?buttonInset:9)
         .rounded(7).cursor_pointer().when(active,x=>x.bg(colors.selected))
         .hover(x=>x.bg(active?colors.selected:colors.hover)).tooltip(detail+"\n双击重命名，右键管理对话")
-        .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id,terminal:p?.terminal}))
+        .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id}))
         .on_mouse_down("left",e=>{if(e.click_count===2) run("tab.rename",{id:tab.id});})
         .on_hover((inside,cx)=>{
           if(!row || view.todoDrag) return;
@@ -265,7 +252,7 @@ export function sidebar(view,cx) {
         group.child(helperRow(view,item,t,colors,indent,buttonInset,actionWidth));
         const pending=view.confirmHelper;
         if(pending && pending.terminal===item.terminal && pending.parent===item.parent &&
-          pending.created===item.created) {card.height+=pending.menu?68:86;group.child(helperConfirmation(view,item,t));}
+          pending.created===item.created) {card.height+=86;group.child(helperConfirmation(view,item,t));}
       }
     }
   }
@@ -296,7 +283,7 @@ export function sidebar(view,cx) {
       .child(cards)
       .when(!!view.todoPanel,x=>x.child(view.todoPanel)))
     .child(h_flex().h(42).items_center().px(2)
-      .child(frameAction(t,"settings","settings",compact?"":"设置","设置",()=>openOverlay({mod:"studio",kind:"popup",frame:"none",width:210,props:{part:"settings-menu"}})))
+      .child(frameAction(t,"settings","settings",compact?"":"设置","打开 Herdr 设置",()=>run("app.settings")))
       .child(div().flex_1())
       .when(sleep.size>0,x=>x.child(autoControl(t,compact)))
       .child(frameAction(t,"help","help",compact?"":"帮助","快捷键与帮助",()=>run("app.help"))));

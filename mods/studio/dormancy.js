@@ -1,4 +1,4 @@
-import { agents, appHome, checking, exec, notify, panes, run, setShared, shared, spaces, terminals } from "herdr";
+import { agents, appHome, checking, exec, focused, layout, notify, panes, run, setShared, shared, spaces, terminals } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { action, icon } from "./ui.js";
@@ -61,7 +61,7 @@ function snapshot() {
     const active=visible.has(pane.tab);
     const idle=!!item && !item.sleeping && !active && !pinned && !children.has(id) && !edits.has(id)
       && supported && ["idle","done"].includes(a.status) && ["idle","done"].includes(pane.status);
-    rows.push({id,created:k.created_ms,key:keyOf(id,k.created_ms),active,idle,pinned,
+    rows.push({id,pane:pane.pane,created:k.created_ms,key:keyOf(id,k.created_ms),active,idle,pinned,
       since:a?.since,turn:k.turn,sleeping:!!item?.sleeping,managed:!!item});
   }
   return rows;
@@ -91,10 +91,16 @@ function update(items,expectedVersion=null) {
   if(JSON.stringify(items)!==JSON.stringify(shared(indexKey))) setShared(indexKey,items);
 }
 
+function eligible(row,mode) {
+  const live=snapshot().find(r=>r.key===row.key && r.pane===row.pane);
+  if(mode!=="wake") return live?.idle && (mode!=="auto" || autoEnabled());
+  const f=focused();
+  return live?.sleeping && live.active && f?.pane===row.pane && f.terminal===row.id && !f.shown;
+}
+
 function request(row,mode,cx,onRefused) {
   if(busy()) return false;
-  const live=snapshot().find(r=>r.key===row.key);
-  if(!live || (mode==="wake"?!live.sleeping:!live.idle) || (mode==="auto" && !autoEnabled())) {
+  if(!eligible(row,mode)) {
     if(mode==="sleep") notify({title:"请切到其他对话，确认没有草稿、子任务或固定标记",level:"warning"});
     return false;
   }
@@ -102,8 +108,7 @@ function request(row,mode,cx,onRefused) {
   setShared("studio.sleepOperation",op);
   cx.spawn(async cx=>{
     try {
-      const latest=snapshot().find(r=>r.key===row.key);
-      if(!latest || (mode==="wake"?!latest.sleeping:!latest.idle) || (mode==="auto" && !autoEnabled())) return;
+      if(!eligible(row,mode)) return;
       await call(mode,row.id,String(row.created));
       bumpVersion();
       update({...shared(indexKey),[row.id]:{created:row.created,sleeping:mode!=="wake"}});
@@ -133,24 +138,8 @@ export function watchSleep(view,cx) {
   view.sleepTimer??=cx.timer.every(30000,cx=>{if(!view.closed) cx.notify();});
   const now=Date.now(),rows=snapshot();
   const due=candidates(view,rows,now,autoEnabled());
-  const active=rows.filter(r=>r.active && r.sleeping);
-  const waiting=new Set(active.map(r=>r.key));
-  if(view.wakeAttempts) for(const key of view.wakeAttempts) if(!waiting.has(key)) view.wakeAttempts.delete(key);
-  if(view.sleepChecking || view.wakePending || busy()) return;
-  view.wakeAttempts??=new Set();
-  const wake=active.find(r=>!view.wakeAttempts.has(r.key));
-  if(wake) {
-    view.wakePending=wake.key;
-    cx.spawn(async cx=>{
-      if(view.wakePending===wake.key) view.wakePending=null;
-      if(!view.closed && snapshot().some(r=>r.key===wake.key && r.active)) {
-        if(request(wake,"wake",cx)) view.wakeAttempts.add(wake.key);
-      }
-    });
-    return;
-  }
-  const titleScan=view.titleScan, states=view.titleStates;
-  const signature=JSON.stringify([rows.map(r=>r.key),titleScan]);
+  if(view.sleepChecking || busy()) return;
+  const signature=rows.map(r=>r.key).join(",");
   if(view.sleepSignature!==signature || now-view.sleepScan>=60000 || now<view.sleepScan) {
     view.sleepChecking=true;
     view.sleepSignature=signature;
@@ -158,31 +147,13 @@ export function watchSleep(view,cx) {
     const ver=sleepVersion();
     cx.spawn(async cx=>{
       try {
-        const data=await call(titleScan?"scan-titles":"scan");
+        const data=await call("scan");
         if(view.closed || busy() || sleepVersion()!==ver) {
           view.sleepSignature=null;
           return;
         }
-        // Session tags belong only to the in-memory title queue. Never put
-        // them in Herdr's persisted sleep index.
-        if(titleScan && states===view.titleStates && titleScan===view.titleScan) {
-          for(const [key,state] of states) {
-            const [address,created]=key.split("@");
-            const helper=data.helpers?.[address];
-            state.helper=helper?.created===Number(created);
-            state.observed=state.helper?helper.session:
-              data.items[address]?.created===Number(created)?data.sessions[address]:null;
-          }
-          view.titleVerified=titleScan;
-        }
         update(data.items,ver);
-      } catch {
-        // A manual request must not linger until an unrelated future scan.
-        if(titleScan && titleScan===view.titleScan && view.titleRequest) {
-          view.titleRequest=null;
-          notify({title:"暂时无法核对会话，请稍后重试",level:"warning"});
-        }
-      }
+      } catch { /* Keep wake controls available while runtime reloads. */ }
       finally { view.sleepChecking=false;if(!view.closed) cx.notify(); }
     });
     return;
@@ -206,14 +177,48 @@ export function sleepRows() {
   return new Map(snapshot().filter(r=>r.managed).map(r=>[r.id,r]));
 }
 
+function sleepingPane() {
+  const f=focused();
+  if(!f?.terminal || f.shown || !shared(indexKey)?.[f.terminal]?.sleeping) return null;
+  return snapshot().find(r=>r.sleeping && r.active && r.id===f.terminal && r.pane===f.pane);
+}
+
+// The title remains mounted for both stack children. Reconcile saved layout
+// clicks too, so a reload on a different tab cannot strand the sleep page.
+export function syncSleepPage(view,cx) {
+  const sleeping=!!sleepingPane();
+  const area=layout()?.children?.find(n=>n.id==="workspace");
+  const main=area?.children.find(n=>n.id==="main");
+  const stack=main?.children.find(n=>n.id==="session-body");
+  const child=sleeping?"sleep-page":"terminal";
+  if(stack && stack.active!==child && !view.switchingPage) {
+    view.switchingPage=true;
+    cx.spawn(async()=>{
+      view.switchingPage=false;
+      if(!view.closed && sleeping===!!sleepingPane()) run("layout.select",{stack:stack.id,child});
+    });
+  }
+  return sleeping;
+}
+
+export function sleepPage(t) {
+  const page=v_flex().size_full().items_center().justify_center();
+  const row=sleepingPane();
+  if(!row) return page;
+  if(busy()) return page.child(h_flex().items_center().gap(6).text_size(13).text_color(t.muted)
+    .child(icon("wait",15)).child(busy(row)?"正在唤醒…":"请稍候…"));
+  return page.child(action("wake-"+row.id,"awake","唤醒","唤醒当前对话",
+    cx=>request(row,"wake",cx),true,t).h(36).px(18).text_size(13));
+}
+
 export function sleepButton(view,row,t,mark) {
   if(busy(row)) return icon("wait",14,t.muted);
-  const tip=row.sleeping?"唤醒对话":row.pinned?"已固定 · 管理休眠":"管理对话休眠";
+  const tip=row.sleeping?"已休眠 · 打开会话后点击「唤醒」":row.pinned?"已固定 · 管理休眠":"管理对话休眠";
   return h_flex().id("sleep-"+row.id).size(25).items_center().justify_center().rounded(6)
     .cursor_pointer().hover(x=>x.bg(t.hover)).tooltip(tip).accessibility_label(tip)
     .on_click((_,cx)=>{
       cx.stop_propagation();
-      if(row.sleeping) request(row,"wake",cx);
+      if(row.sleeping) run("pane.focus",{pane:row.pane});
       else view.sleepMenu=view.sleepMenu===row.key?null:row.key;
       cx.notify();
     })
@@ -224,7 +229,7 @@ export function sleepButton(view,row,t,mark) {
 export function sleepMenu(view,row,t) {
   const dismiss=()=>{view.sleepMenu=null;};
   const tip=row.pinned?"取消固定后允许休眠":row.active?"切到其他对话后可休眠":
-    row.idle?"保留历史，打开时恢复":"任务、审批或编辑中";
+    row.idle?"保留历史，确认后唤醒":"任务、审批或编辑中";
   return v_flex().id("sleep-panel-"+row.id).flex_none().mx(5).p(7).gap(4).rounded(8).bg(t.surface)
     .on_mouse_down_out((_,cx)=>{dismiss();cx.notify();})
     .child(div().text_size(12).text_color(t.muted).truncate().tooltip(tip).child(tip))

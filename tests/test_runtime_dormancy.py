@@ -21,7 +21,7 @@ import os, sys, json, time, subprocess
 agent = Path(sys.argv[0]).name
 if agent == "agy":
     lock = open(os.environ["LOCK"], "a")
-if agent == "mcode" and "--session" not in sys.argv:
+if agent == "mcode" and "--session" not in sys.argv and not os.getenv("BLANK_MCODE"):
     time.sleep(0.2)
     subprocess.run([sys.executable, "-I", "-B", os.environ["HOOK"], "--mcode"],
                    input=json.dumps(dict(cwd=os.getcwd(), session_id=os.environ["SID"],
@@ -79,7 +79,8 @@ class RuntimeDormancyTests(unittest.TestCase):
 
     def _start(self, agent):
         if agent == "mcode":
-            self._mini()
+            if not os.getenv("BLANK_MCODE"):
+                self._mini()
         elif agent == "agy":
             root = self.home / ".gemini/antigravity-cli"
             for name in ("conversations", "presence"):
@@ -124,6 +125,10 @@ class RuntimeDormancyTests(unittest.TestCase):
             "agy": "────\n>\n────\n? for shortcuts",
             "mcode": "────\n› Ask Mcode to do anything\n────\n◇ Example │ Auto",
         }[agent]
+        if os.getenv("BLANK_MCODE"):
+            self.term["turn"] = 1
+            display = ("███╗   ███╗ ██████╗\n╭─ MCode ─╮\n╰────╯\n"
+                       "────\n›  Ask Mcode to do anything\n────\n/work │ Auto │ ✦ model")
         screen = dict(how="screen", complete=True, text=display)
         with patch.object(d, "listing", return_value=[self.term]), \
              patch.object(d, "background"), \
@@ -132,8 +137,16 @@ class RuntimeDormancyTests(unittest.TestCase):
             self.assertFalse(d.connected("t42", 42))
             self.assertFalse(d.scan()["t42"]["sleeping"])
             self.assertFalse(d.main(["sleep", "t42", "44"])["ok"])
-            self.assertTrue(d.main(["check", "t42", "42"])["ok"])
-            screen["text"] = display.replace("› Ask", "› draft Ask").replace(">", "> draft")
+            if not flag:
+                self.term["turn"] = 2
+                self.assertFalse(d.main(["sleep", "t42", "42"])["ok"])
+                self.term["turn"] = 1
+                screen["text"] = "────\n› Ask Mcode to do anything\n────\n◇ Unregistered │ Auto"
+                self.assertFalse(d.main(["sleep", "t42", "42"])["ok"])
+                screen["text"] = display
+            check = d.main(["check", "t42", "42"])
+            self.assertTrue(check["ok"], check)
+            screen["text"] = display.replace("› ", "› draft ").replace(">", "> draft")
             self.assertFalse(d.main(["auto", "t42", "42"])["ok"])
             screen["text"] = display
             result = d.main(["auto", "t42", "42"])
@@ -151,7 +164,12 @@ class RuntimeDormancyTests(unittest.TestCase):
             self.assertFalse(d.scan()["t42"]["sleeping"])
             pid, args = json.loads(self.calls.read_text().splitlines()[-1])
             self.assertNotEqual(self.first, pid)
-            self.assertEqual(args[-4:], ["--model", "example", flag, self.sid])
+            if flag:
+                self.assertEqual(args[-4:], ["--model", "example", flag, self.sid])
+            else:
+                self.assertEqual(args, ["--model", "example"])
+                self.assertIsNone(d.records()[0]["sessionId"])
+                self.assertTrue(d.main(["check", "t42", "42"])["ok"])
             self.assertFalse(d.main(["wake", "t42", "42"])["ok"])
 
     def test_codex(self):
@@ -162,6 +180,10 @@ class RuntimeDormancyTests(unittest.TestCase):
 
     def test_mcode(self):
         self._cycle("mcode", "--session", True)
+
+    def test_blank_mcode(self):
+        os.environ["BLANK_MCODE"] = "1"
+        self._cycle("mcode", None, True)
 
     def test_peer_links_optional_guard(self):
         db_path = self.home / "Library/Application Support/Ferret/peer-links.sqlite3"
