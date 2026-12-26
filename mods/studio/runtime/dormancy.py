@@ -93,16 +93,29 @@ def session_tag(row):
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def scan(sessions=None):
+def title_helper(term, row):
+    # Keep/detach can remove the parent link. A template launch records
+    # helperOptions even if the dispatcher did not override any options.
+    return bool(term.get("parent") or term.get("template") in ("codex", "mcode", "agy")
+                or row.get("helperOptions") is not None)
+
+
+def scan(sessions=None, helpers=None):
     rows = records()
     codex_home = str(store.codex_home_path().resolve())
     result = {}
     for term in listing():
-        row = match(term, rows, codex_home)
-        if row:
-            result[term["address"]] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
-            if sessions is not None:
-                sessions[term["address"]] = session_tag(row)
+        row = match_instance(term, rows, codex_home)
+        if not row:
+            continue
+        address = term["address"]
+        if not term.get("parent"):
+            result[address] = dict(created=term["created_ms"], sleeping=store.sleeping(row))
+        if sessions is not None:
+            if not title_helper(term, row):
+                sessions[address] = session_tag(row)
+            elif helpers is not None:
+                helpers[address] = dict(created=term["created_ms"], session=session_tag(row))
     return result
 
 
@@ -292,9 +305,9 @@ def main(args):
         if args == ["scan"]:
             return dict(ok=True, items=scan())
         if args == ["scan-titles"]:
-            sessions = {}
-            items = scan(sessions)
-            return dict(ok=True, items=items, sessions=sessions)
+            sessions, helpers = {}, {}
+            items = scan(sessions, helpers)
+            return dict(ok=True, items=items, sessions=sessions, helpers=helpers)
         action, address, created = args
         if action == "check":
             operate(action, address, int(created))

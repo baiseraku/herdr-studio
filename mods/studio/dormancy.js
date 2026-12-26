@@ -168,12 +168,21 @@ export function watchSleep(view,cx) {
         if(titleScan && states===view.titleStates && titleScan===view.titleScan) {
           for(const [key,state] of states) {
             const [address,created]=key.split("@");
-            state.observed=data.items[address]?.created===Number(created)?data.sessions[address]:null;
+            const helper=data.helpers?.[address];
+            state.helper=helper?.created===Number(created);
+            state.observed=state.helper?helper.session:
+              data.items[address]?.created===Number(created)?data.sessions[address]:null;
           }
           view.titleVerified=titleScan;
         }
         update(data.items,ver);
-      } catch { /* Keep wake controls available while runtime reloads. */ }
+      } catch {
+        // A manual request must not linger until an unrelated future scan.
+        if(titleScan && titleScan===view.titleScan && view.titleRequest) {
+          view.titleRequest=null;
+          notify({title:"暂时无法核对会话，请稍后重试",level:"warning"});
+        }
+      }
       finally { view.sleepChecking=false;if(!view.closed) cx.notify(); }
     });
     return;

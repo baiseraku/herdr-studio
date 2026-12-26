@@ -1,8 +1,10 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-26 14:38:47 +08:00**
+最后更新 **2026-12-26 14:53:25 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 14:53:25 +08:00** 在 `feat/自动更新会话标题` 增加对话、窗格和子助手右键「生成标题」，复用状态栏队列及 API 配置，可单次生成。自动生成在前端和运行时按父子关系、模板和 helperOptions 排除 Herdr helper，保留为标签也不自动发送。`bash tests/run.sh` 全部通过，见 log/title-menu-suite.log。Herdr 源码模块和 .cache/title-menu-smoke 合成弹窗检查通过。接手从 `git -C ../herdr-studio status -sb` 核对本地 main 后合入安装。
 
 - **2026-12-26 14:38:47 +08:00** 自动标题补充功能 `7df929d` 已合入本地 main 并热安装，未推送。「设置 → 自动标题」可选自动识别、Chat Completions 或 Responses，测试连接仅发送固定示例，不保存配置。`bash tests/run.sh`（log/titles-responses.log）、源码和安装版 Herdr 模块及 .cache/settings-smoke 表单加载通过。只更新两份文件，原件在 ~/.config/herdr-app/backups/studio-install-7ee7ff31752f442d8d48b82a00c32b04。466 个文件及 5 个工具已核验，7 个工作区、10 个标签、3 个终端和焦点不变，窗口无报错。接手运行 `git status -sb && node tests/title_settings.cjs`。仅做本地回环测试，实际 API 未调用。
 

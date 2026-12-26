@@ -29,7 +29,8 @@ const api={appHome:()=>"/app",checking:()=>false,Date:fakeDate,theme:()=>({}),no
     assert.match(args[2],/mods\/studio\/runtime\/dormancy\.py$/);
     const [mode,id,created]=args.slice(3);
     if(mode==="scan-titles") return {code:0,stdout:JSON.stringify({
-      ok:true,items:{t4:record},sessions:{t4:"opaque-session-tag"}
+      ok:true,items:{t4:record},sessions:{t4:"opaque-session-tag"},
+      helpers:{t5:{created:200,session:"helper-tag"}}
     })};
     if(mode!=="scan"){
       requests.push(mode);
@@ -97,10 +98,13 @@ const step=async view=>{
   now+=1800000;
   await step(view);
   assert(!row().sleeping);
-  const titles={titleScan:"turn-5",titleStates:new Map([["t4@100",{}]])};
+  const titles={titleScan:"turn-5",titleStates:new Map([["t4@100",{}],["t5@200",{}],["t5@201",{}]])};
   await step(titles);
   assert.equal(titles.titleVerified,"turn-5");
   assert.equal(titles.titleStates.get("t4@100").observed,"opaque-session-tag");
+  assert.deepEqual(titles.titleStates.get("t5@200"),{helper:true,observed:"helper-tag"});
+  assert.equal(titles.titleStates.get("t5@201").observed,null);
+  assert(!JSON.stringify([...options]).includes("helper-tag"));
   assert(!JSON.stringify([...options]).includes("opaque-session-tag"));
   titles.titleScan="turn-6";
   mod.watchSleep(titles,cx);

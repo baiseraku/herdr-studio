@@ -179,6 +179,29 @@ class TitleTests(unittest.TestCase):
                 call.return_value = '旧对话'
                 self.assertEqual(titles.generate(cfg, 't1', 123, 4, self.session, 'new'), dict(state='skip'))
 
+    def test_helpers_require_explicit_manual_request(self):
+        cfg = titles.validated(self.settings)
+        store.write_file(titles.config_path(), cfg)
+        stamp = titles.version(titles.config_path())
+        args = (cfg, 't1', 123, 4, self.session, stamp)
+        with patch.object(titles.dormancy, 'records', return_value=[self.row]), \
+                patch.object(titles.dormancy, 'listing', return_value=[self.term]), \
+                patch.object(title_history, 'recent', return_value=[{'user': 'test'}]) as read, \
+                patch.object(titles, 'request_title', return_value='短标题') as send:
+            for term, row in [({'parent': 't2'}, {}), ({'template': 'codex'}, {}), ({}, {'helperOptions': {}})]:
+                with patch.dict(self.term, term), patch.dict(self.row, row):
+                    scan = titles.dormancy.main(['scan-titles'])
+                    self.assertEqual(scan['sessions'], {})
+                    self.assertEqual(scan['helpers']['t1']['session'], self.session)
+                    self.assertEqual('t1' in scan['items'], 'parent' not in term)
+                    self.assertEqual(titles.generate(*args)['state'], 'skip')
+                    read.assert_not_called()
+                    send.assert_not_called()
+            with patch.dict(self.term, parent='t2'), redirect_stdout(out := io.StringIO()):
+                titles.main(['manual', 't1', '123', '4', self.session, stamp])
+            self.assertEqual(json.loads(out.getvalue()), dict(state='ok', title='短标题'))
+            send.assert_called_once()
+
     def test_session_change_delayed_history_and_config_replacement(self):
         cfg = titles.validated(self.settings)
         path = titles.config_path()

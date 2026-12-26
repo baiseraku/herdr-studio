@@ -4,11 +4,12 @@ import { workspaceLabel, workspaceCards } from "./workspace_motion.js";
 import { todoTab } from "./todo_drop.js";
 import { sleepRows, sleepButton, sleepMenu, autoControl } from "./dormancy.js";
 import { frameTheme, sidebarColors, sidebarMetrics, sidebarGroupRow } from "./frame.js";
-import { inboxList, inboxSignature, syncInbox } from "./inbox.js";
+import { titleOf, conversationTree, liveConversations } from "./conversations.js";
+import { inboxList } from "./inbox.js";
 import { addWorkspace, launchWorkspace, orderedSpaces, pendingSpaces, visibleSpaces } from "./workspaces.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, checking, window as host } from "herdr";
+import { theme, spaces, panes, terminals, focused, run, openOverlay, layout, shared, settings, window as host } from "herdr";
 import { action, icon, header, stateLabel } from "./ui.js";
 
 function menu(tab,target) {
@@ -21,92 +22,10 @@ export function programIcon(program,size,color) {
   return glyph.size(size).flex_none();
 }
 
-function titleOf(p,tab,titles) {
-  const raw=tab?.named?tab.name:p?.name||titles?.get(p?.terminal)||p?.title||"";
-  const clean=raw.replace(/^[⠂⠐⠒⠔⠦⠶⠷⠿✳✻✽●○◐✢\s]+/u,"").trim();
-  return !clean || clean===p?.terminal ? "终端 "+(tab?.index||"") : clean;
-}
-
 function statusMark(t,status) {
   if(status==="working") return icon("wait",14,t.working);
   if(status==="blocked") return icon("blocked",14,t.blocked);
   return div().size(6).rounded_full().bg(t[status]||t.dim);
-}
-
-function inboxStatus(status,terminal) {
-  // Herdr can mark AGY as seen before the inbox observes the completion.
-  // Only recover a confirmed report, never infer completion from idle.
-  const report=terminal.report;
-  if(status==="idle" && terminal.status==="done" && terminal.reported &&
-    report?.state==="done" && (report.app==="antigravity" || report.app==="agy")) return "done";
-  return status;
-}
-
-// Resolve by terminal address, including the machine prefix. A background
-// helper has no pane. Walk from every pane, including unfocused splits.
-function conversationTree(list,all,core,titles) {
-  const tabs=new Map(), attached=new Map(), children=new Map();
-  for(const space of list) {
-    for(const tab of space.tabs) tabs.set(tab.id,{space,tab,helpers:[]});
-  }
-  for(const pane of all) {
-    if(pane.terminal && tabs.has(pane.tab)) attached.set(pane.terminal,pane);
-  }
-  for(const k of core) {
-    if(k.state!=="live" || !k.parent || !k.address || k.parent===k.address) continue;
-    if(!children.has(k.parent)) children.set(k.parent,[]);
-    children.get(k.parent).push(k);
-  }
-  const running=[], seen=new Set(), conversations=new Map();
-  const live=new Map(core.map(k=>[k.address,k]));
-  const busy=status=>status==="working" || status==="blocked";
-  for(const [terminal,pane] of attached) {
-    const {space,tab,helpers}=tabs.get(pane.tab);
-    const title=tab.panes>1 ? titleOf(pane,{index:tab.index},titles) : titleOf(pane,tab,titles);
-    const entry={terminal,pane:pane.pane,status:pane.status,title,
-      space:space.name,program:pane.program,active:space.active && tab.active && pane.focused};
-    if(busy(pane.status)) running.push(entry);
-    if(live.get(terminal)?.state==="live") conversations.set(terminal,entry);
-    function append(parent,parentTitle,depth) {
-      for(const k of children.get(parent)||[]) {
-        if(seen.has(k.address) || k.address===terminal) continue;
-        seen.add(k.address);
-        const ownPane=attached.get(k.address);
-        const child={terminal:k.address,pane:ownPane?.pane,status:k.status,parent,created:k.created_ms,
-          title:k.name || k.title || k.template || k.address,program:k.program,
-          space:space.name,helper:true,parentTitle,depth};
-        helpers.push(child);
-        // A helper kept as a tab has its own activity and descendants there.
-        if(ownPane) continue;
-        conversations.set(k.address,child);
-        if(busy(k.status)) running.push(child);
-        append(k.address,child.title,depth+1);
-      }
-    }
-    append(terminal,title,1);
-  }
-  running.sort((a,b)=>Number(b.status==="blocked")-Number(a.status==="blocked"));
-  for(const [address,entry] of conversations) {
-    const k=live.get(address);
-    const status=inboxStatus(entry.status,k);
-    conversations.set(address,{...entry,status,created:k.created_ms??null,turn:k.turn??null});
-  }
-  return {tabs,running,conversations};
-}
-
-function liveConversations() {
-  const all=panes();
-  return conversationTree(visibleSpaces(spaces(),all),all,terminals()).conversations;
-}
-
-// The status block stays mounted even while the sidebar is hidden.
-export function watchInbox(view,cx) {
-  if(checking() || view.closed) return;
-  const all=panes(), core=terminals(), report=agents();
-  const sig=inboxSignature(all,core,report);
-  if(view.inboxRawSig===sig) return;
-  view.inboxRawSig=sig;
-  syncInbox(view,cx,conversationTree(visibleSpaces(spaces(),all),all,core).conversations,report);
 }
 
 function visit(item) {
@@ -126,6 +45,17 @@ function closeHelper(view,item) {
 function helperConfirmation(view,item,t) {
   const pending=view.confirmHelper;
   const cancel=()=>{view.confirmHelper=null;};
+  if(pending.menu) {
+    return v_flex().id("helper-menu-"+item.terminal).flex_none().mx(5).p(5).rounded(8)
+      .bg(t.popover).shadow_sm().on_mouse_down_out((_,cx)=>{cancel();cx.notify();})
+      .child(frameAction(t,"helper-title-"+item.terminal,"edit","生成标题","用独立 API 生成一次侧栏标题",()=>{
+        cancel();
+        run("studio.generate-title-"+item.terminal+"-"+item.created);
+      }))
+      .child(frameAction(t,"helper-stop-"+item.terminal,"stopHelper","关闭子对话…","确认关闭子对话",()=>{
+        view.confirmHelper=item;
+      }));
+  }
   const warning=stateLabel(item.status)||"在线";
   return v_flex().id("confirm-helper-"+item.terminal).flex_none().mx(5).p(8).gap(5)
     .rounded(8).bg(t.surface).shadow_sm().text_size(12)
@@ -154,7 +84,11 @@ function helperRow(view,item,t,colors,indent,buttonInset,actionWidth) {
       else if(view.overHelper===item.terminal) view.overHelper=null;
       cx.notify();
     })
-    .on_mouse_down("right",(_,cx)=>{cx.stop_propagation();ask();cx.notify();})
+    .on_mouse_down("right",(_,cx)=>{
+      cx.stop_propagation();
+      view.confirmHelper={...item,menu:/^t[a-z0-9]+$/.test(item.terminal)};
+      cx.notify();
+    })
     .child(div().flex_none().w(10).h(12).mb(11).border_l(1).border_b(1).rounded_bl(4).border_color(t.dim))
     .child(programIcon(item.program,14,t.muted))
     .child(div().flex_1().min_w(0).truncate().child(item.title))
@@ -243,7 +177,8 @@ export function terminalHeader() {
       .child(div().size(6).rounded_full().bg(t[p.status]||t.dim)).child(state)))
     .when(!!p,x=>x.child(action("split","split","","向右拆分终端",
       ()=>run("pane.split",{direction:"right",pane:p.pane}))))
-    .when(!!tab,x=>x.child(action("options","options","","管理当前对话",()=>menu("tab",{id:tab.id,space:f?.space??space?.id}))));
+    .when(!!tab,x=>x.child(action("options","options","","管理当前对话",()=>menu("tab",
+      {id:tab.id,space:f?.space??space?.id,terminal:p?.terminal}))));
 }
 
 export function sidebar(view,cx) {
@@ -310,7 +245,7 @@ export function sidebar(view,cx) {
         .pl(indent).pr(tab.status?buttonInset:9)
         .rounded(7).cursor_pointer().when(active,x=>x.bg(colors.selected))
         .hover(x=>x.bg(active?colors.selected:colors.hover)).tooltip(detail+"\n双击重命名，右键管理对话")
-        .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id}))
+        .on_mouse_down("right",()=>menu("tab",{id:tab.id,space:s.id,terminal:p?.terminal}))
         .on_mouse_down("left",e=>{if(e.click_count===2) run("tab.rename",{id:tab.id});})
         .on_hover((inside,cx)=>{
           if(!row || view.todoDrag) return;
@@ -330,7 +265,7 @@ export function sidebar(view,cx) {
         group.child(helperRow(view,item,t,colors,indent,buttonInset,actionWidth));
         const pending=view.confirmHelper;
         if(pending && pending.terminal===item.terminal && pending.parent===item.parent &&
-          pending.created===item.created) {card.height+=86;group.child(helperConfirmation(view,item,t));}
+          pending.created===item.created) {card.height+=pending.menu?68:86;group.child(helperConfirmation(view,item,t));}
       }
     }
   }

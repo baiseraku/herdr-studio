@@ -4,6 +4,7 @@ import { checking, layout, layoutOptions, nextCommand, run, settings, shared, se
 import { icon } from "./ui.js";
 import { selectCard, syncTexture } from "./focus.js";
 import { addWorkspace } from "./workspaces.js";
+import { requestTitle } from "./titles.js";
 
 // Measure the space left for the two cards, excluding the workspace sidebar.
 // Use different entry/exit widths so small resize events don't flip the layout.
@@ -157,6 +158,7 @@ export function startMotion(view,cx) {
     while(!view.closed) {
       const command=await nextCommand();
       if(view.closed) break;
+      if(command.startsWith("generate-title-")) requestTitle(view,cx,command);
       if(command==="add-workspace") cx.spawn(()=>addWorkspace(view));
       if(command==="preview") adapt(view,cx,"toggle");
       if(command==="open-preview") adapt(view,cx,"preview");

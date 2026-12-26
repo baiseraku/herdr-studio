@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict"), fs=require("node:fs");
-const source=["titles","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8"))
+const source=["titles","conversations","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8"))
   .join("\n").replace(/^import .*$/gm,"").replaceAll("export ","");
 let enabled=false, checking=false, refreshes=0;
 const store=new Map(), memory=new Map(), tasks=[], requests=[], notices=[];
@@ -31,7 +31,7 @@ const api={
   })
 };
 const studio=new Function(...Object.keys(api),source+
-  ";return {watchTitles,stopTitles,visibleTitles,conversationTree,titleOf}")(...Object.values(api));
+  ";return {requestTitle,watchTitles,stopTitles,visibleTitles,conversationTree,titleOf}")(...Object.values(api));
 let session="session-A";
 const tick=()=>{
   studio.watchTitles(view,cx);
@@ -179,4 +179,59 @@ const guard=setTimeout(()=>{throw Error("Unresolved title request");},3000);
   assert.equal(view.titleStates,null);
   assert.deepEqual([...store],[["studio.titleRevision","123-456"]]);
   console.log("Automatic titles: opt-in, deduplication, manual names, stale replies, recycling and cleanup passed");
+
+  const manual=term=>studio.requestTitle(view,cx,"generate-title-"+term.address+"-"+term.created_ms);
+  manual({...k,created_ms:12});tick();
+  p.name="人工命名";manual(k);tick();p.name=null;
+  p.status="working";manual(k);tick();p.status="idle";
+  assert.equal(tasks.length,0);
+  manual(k);tick();manual(k);tick();
+  assert.equal(tasks.length,1);
+  await finish({state:"ok",title:"手动生成"});
+  assert.equal(label(),"手动生成");
+  k.turn++;tick();
+  assert.equal(tasks.length,0);
+  manual(k);tick();
+  await finish({state:"ok",title:"手动重试"});
+  assert.equal(label(),"手动重试");
+  session="session-D";tick();
+  assert.equal(label(),"原名");
+  assert.equal(memory.size,0);
+  const helper={address:"t9",created_ms:99,turn:2,parent:k.address,template:"codex",
+    state:"live",report:{app:"codex"},status:"done",name:"审查助手"};
+  core.push(helper);
+  k.template="mcode"; // kept as a tab, parent already removed
+  enabled=true;tick();
+  assert.equal(tasks.length,0);
+  manual(helper);tick();
+  const once=tasks.shift().run();
+  await Promise.resolve();
+  assert.deepEqual(requests[0].args.slice(3),["manual","t9","99","2",session,"123-456"]);
+  requests.shift().finish({state:"ok",title:"检查设置"});
+  await once;
+  assert.equal(studio.conversationTree([space],panes,core,titles()).tabs.get("tab").helpers[0].title,"检查设置");
+  assert.equal(label(),"原名");
+  helper.turn++;tick();tick();
+  assert.equal(tasks.length,0);
+  assert.equal(titles().get("t9"),"检查设置");
+  manual(helper);tick();
+  const late=tasks.shift().run();
+  await Promise.resolve();
+  core.pop();tick();
+  requests.shift().finish({state:"ok",title:"不应显示"});
+  await late;
+  assert.equal(memory.size,0);
+  delete k.template;
+  studio.watchTitles(view,cx);
+  view.titleStates.get("t1@13").helper=true; // registry-only helper marker
+  tick();k.turn++;tick();
+  assert.equal(tasks.length,0);
+  enabled=false;tick();
+  store.clear();
+  manual(k);tick();
+  await finish({state:"config"});
+  assert.match(notices.at(-1).title,/设置/);
+  assert.equal(store.size,0);
+  assert(!enabled);
+  console.log("Manual titles: targeting, one-shot regeneration, helper exclusion, config and cleanup passed");
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>clearTimeout(guard));

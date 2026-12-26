@@ -215,8 +215,8 @@ export function titleSettings(view) {
       .bg(enabled?t.solid:t.input).when(enabled,x=>x.justify_end())
       .on_click((_,cx)=>{if(!view.saving) {view.enabled=!enabled;cx.notify();}})
       .child(div().size(14).rounded_full().bg(enabled?t.solid_foreground:t.muted))))
-    .child(v_flex().gap(4).child(note(t,"开启后，受管 Codex 和 MiniMax Code 的对话摘录会发送到以下 API。"))
-      .child(note(t,"手动命名优先。关闭对话时清除临时标题。")))
+    .child(v_flex().gap(4).child(note(t,"生成时会将受管 Codex 或 MiniMax Code 对话摘录发送到以下 API。"))
+      .child(note(t,"自动更新跳过 Herdr 助手。关闭自动更新后仍可右键「生成标题」。")))
     .child(div().h(1).bg(t.border));
   const selector=h_flex().items_center().gap(8).child(div().w(66).child("API 协议"));
   for(const [key,label] of Object.entries(protocols)) {

@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
+const source=["frame","workspaces","inbox","dormancy","todo_drop","workspace_menu","workspace_motion","titles","conversations","side"].map(name=>fs.readFileSync("mods/studio/"+name+".js","utf8")).join("\n")
   .replace(/^import .*$/gm,"").replaceAll("export ","");
 
 // Exercise the real row callbacks without focusing or typing into a user's terminal.
@@ -137,6 +137,7 @@ function widget() {
     if(method==="child" && typeof args[0]==="string") labels.set(args[0],styles);
     if(method==="when" && args[0]) args[1](node);
     if(method==="active") args[0](node);
+    if(method==="on_mouse_down" && args[0]==="right") styles.right=args[1];
     styles[method]=method.startsWith("on_")?args.at(-1):args[0];
     return node;
   }});
@@ -208,6 +209,15 @@ console.log("Nested helpers, pane ownership, lifecycle, fold and navigation pass
 
 const cx={notify(){},stop_propagation(){}};
 view.folded.set("local",false);
+core[1].created_ms=111;
+renderTree(view);
+elements.get("a").right({},cx);
+assert.equal(menus.at(-1).props.target.terminal,"t1");
+elements.get("helper-t2").on_mouse_down({},cx);
+renderTree(view);
+buttons.get("helper-title-t2")();
+assert.equal(commands.at(-1)[0],"studio.generate-title-t2-111");
+assert.equal(view.confirmHelper,null);
 const count=commands.length;
 renderTree(view);
 elements.get("helper-t2").on_hover(true,cx);
@@ -218,6 +228,8 @@ buttons.get("cancel-helper")();
 assert.equal(commands.length,count);
 function askClose(){
   elements.get("helper-t2").on_mouse_down({},cx);
+  renderTree(view);
+  buttons.get("helper-stop-t2")();
   renderTree(view);
   return buttons.get("end-helper");
 }

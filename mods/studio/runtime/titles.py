@@ -241,7 +241,7 @@ def request_title(config, pairs):
         conn.close()
 
 
-def current(address, created, turn):
+def current(address, created, turn, manual=False):
     term = next((t for t in dormancy.listing() if t.get('address') == address), None)
     if not term or term.get('created_ms') != created or not term.get('reported'):
         return None
@@ -250,15 +250,15 @@ def current(address, created, turn):
     status = term.get('status') or {}
     if status.get('app') not in ('codex', 'mcode') or status.get('state') not in ('idle', 'done'):
         return None
-    row = dormancy.match(term, dormancy.records())
+    row = dormancy.match_instance(term, dormancy.records())
     if (not row or row.get('agent') != status['app'] or store.sleeping(row)
-            or not row.get('sessionId')):
+            or not row.get('sessionId') or (not manual and dormancy.title_helper(term, row))):
         return None
     return row
 
 
-def generate(config, address, created, turn, session, stamp):
-    row = current(address, created, turn)
+def generate(config, address, created, turn, session, stamp, *, manual=False):
+    row = current(address, created, turn, manual)
     if not row or dormancy.session_tag(row) != session:
         return dict(state='skip')
     pairs = title_history.recent(row, config['rounds'])
@@ -267,7 +267,7 @@ def generate(config, address, created, turn, session, stamp):
     if not pairs:
         return dict(state='empty')
     def same_session():
-        latest = current(address, created, turn)
+        latest = current(address, created, turn, manual)
         return latest and all(latest.get(k) == row.get(k) for k in
                               ('agent', 'instanceId', 'generation', 'childPid', 'sessionId'))
     if not same_session():
@@ -307,17 +307,18 @@ def main(args):
         return
     if args == ['check']:
         result = dict(state='ready', version=stamp, rounds=config['rounds'], maxChars=config['maxChars'])
-    elif len(args) == 6 and args[0] == 'generate':
+    elif len(args) == 6 and args[0] in ('generate', 'manual'):
         try:
             if args[5] != stamp:
                 result = dict(state='conflict')
             else:
-                result = generate(config, args[1], int(args[2]), json.loads(args[3]), args[4], stamp)
+                result = generate(config, args[1], int(args[2]), json.loads(args[3]),
+                                  args[4], stamp, manual=args[0] == 'manual')
         except Exception:
             # Avoid leaking prompts, URLs, paths or secrets in diagnostics.
             result = dict(state='error')
     else:
-        sys.exit('Usage: titles.py configure | check | generate ADDRESS CREATED TURN SESSION VERSION')
+        sys.exit('Usage: titles.py configure | check | (generate|manual) ADDRESS CREATED TURN SESSION VERSION')
     print(json.dumps(result))
 
 
