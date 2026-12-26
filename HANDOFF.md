@@ -1,8 +1,25 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-25 22:05:06 +08:00**
+最后更新 **2026-12-26 13:36:26 +08:00**
 
 ## 状态快照
+
+- **2026-12-26 13:36:26 +08:00** 开始本地交付。已整合 main 原有的 3 条未提交交接记录，原件备份在修复工作树的 .cache/main-handoff-0ed3d29.md。计划在 `fix/bug修复和优化` 提交后，从 aa89aa8 快进本地 main 并热安装。接手核验 `git status -sb && git log -3 --oneline main`。不推送。
+
+- **2026-12-26 13:29:05 +08:00** 本轮收尾。接手执行 `git status -sb && git diff --check`，包含待纳入的 `mods/studio/preview_watch.js` 与 `tests/preview_watch.cjs`。审查后 `bash tests/run.sh`（log/studio-review-final.log，266 个导入符号、48 个 JS 文件、隔离安装及回滚）和两个源码模块的 herdr-app check 全部通过，修改代码均小于 20,000 B。监听与慢网络为模拟测试，未接真实远端或做实窗像素比对。Studio 仅改工作树，未热装、提交或推送。Codex 本机默认配置已生效，详见下文。
+
+- **2026-12-26 13:28:15 +08:00** Herdr Codex helper `studio-review-1226`（t3w，GPT-6.3-Astra high）已完成独立只读审查，已核对终端最终报告。覆盖 e8d0438 后全部 11 个变更代码和测试文件，未报高风险。主会话已修正 3 个中风险及 1 个低风险回归，未增派 helper。
+  - 接手运行 `node tests/preview_watch.cjs && node tests/review.cjs && python3 -B tests/test_git_mirror.py`。补测监听失败期间遇慢读取后补读、同目录切分支优先于历史翻页、变更文件截断后及时释放原列表、折叠错过镜像轮询后展开仅补读一次。专项和全量已通过。
+  - `python3 -B .cache/bench_tracked.py` 模拟工作区和暂存区各 5 万路径，输出与 HEAD 相同，峰值分配 26.90 → 26.91 MiB。15 万条未跟踪路径复测 37.64 → 1.90 MiB，25.38 → 7.23 ms。详见 log/bench-tracked.log 和 log/bench-untracked-final.log，24 组 UI 对比复测通过。
+
+- **2026-12-26 13:20:39 至 13:24:48 +08:00** 本机新 Codex 对话按用户选择使用自动审查，保留 workspace-write。通过 app-server config/read 验证默认设置与当前项目，不修改 Herdr 启动参数或已有对话。见 [Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
+
+- **2026-12-26 13:20:22 +08:00** `fix/bug修复和优化` 在 e8d0438 上修复提交展开中断后卡住、慢速原生远程读取被定时器反复抢占、异步文档绕过缓存上限。接手执行 `node tests/review.cjs && node tests/preview_watch.cjs && node tests/documents.cjs`。更改在工作树，未提交、热装或推送。
+  - [review.js](mods/studio/review.js) 按请求编号清理忙状态，重返时复核仓库后重载展开项，自动刷新等待翻页。新增 [preview_watch.js](mods/studio/preview_watch.js) 区分定时轮询和文件事件，手动刷新与文件变化仍可抢占。折叠时暂停普通镜像轮询，保留草稿检查，目录内容不变时沿用筛选缓存。30 个倒序返回的普通文件保留当前页和最近 8 个后台页。
+  - [git_history.py](mods/studio/git_history.py) 按响应预算逐项处理未跟踪文件，变更数按快照去重复用。运行 `python3 -B .cache/bench_review.py` 与 HEAD 对比，15 万条合成路径返回相同的 7812 项及提示，Python 处理阶段峰值分配 37.64 → 1.90 MiB，7 次中位 25.38 → 7.35 ms，未测 Git 扫描或整机用量。见 log/bench-review.log。
+  - 沙箱外 `bash tests/run.sh` 通过，含休眠、恢复、隔离安装与回滚（log/studio-check.log）。沙箱内 launchd 不可用，沙箱外 `herdr-app check mods/studio && herdr-app check mods/studio-home` 通过。主题、布局、图标未改，`node .cache/compare-studio-ui.cjs` 对比 24 组深浅主题、宽度和折叠状态的组件调用一致（log/compare-studio-ui.log），未做实窗像素比对。
+
+- **2026-12-26 13:15:28 +08:00** 在 e8d0438 上继续排查。运行 `node tests/documents.cjs` 与 `node tests/review.cjs` 已复现倒序返回的 30 个文件全部驻留、切离再返回后提交读取卡住。已修复复测。原版全测见 log/check-baseline.log，沙箱拒绝 /bin/ps 导致 3 项休眠测试失败，沙箱外单跑 `python3 -B tests/test_runtime_dormancy.py` 6 项通过。保持布局和主题不变，使用隔离安装测试。
 
 - **2026-12-25 22:05:06 +08:00** `fix/bug修复和优化` 的 94 个文件已本地提交为 `06ac49a`，随后运行 `python3 install.py` 完成安装，未合并或推送。接手运行 `git status -sb && herdr-app status`。
   - `bash tests/run.sh`、源码 Studio 和 studio-home 检查通过。安装后逐字节核对 457 个文件一致，5 个工具可执行；安装版 studio、studio-home 和 studio-menu 的 `herdr-app check` 均通过。Studio 布局、7 个工作区、12 个标签、5 个终端及焦点未变，errors 为空。58 个旧文件备份于 `~/.config/herdr-app/backups/studio-install-d6576174d86b4793a44e7d1190575a7a/`。
@@ -15,7 +32,11 @@
     - Swift 与 UI：`Web.swift` 引入 `navigationGeneration`/`loadedGeneration` 代次，校验 `scrollTo` 无错才放行截图并在 `takeSnapshot` 完成回调复核代次防旧图覆盖；`Render.swift` 缓存键补入版本号 `v2`、`st_dev`/`st_ino`、纳秒 `mtime`/`ctime`；`Lid.swift` 的 `stop` 与 `restore` 均仅在明确 `disabled == false` 时删除 `owned`；`main.js` 仅同版本 `page` 翻页复用 `deck`；`scroll.js` 新增 `disposeSplit()` 释放前取消防抖回调；`todos.js` + `todo_store.js` 读失败停写、历史移回防复活已彻删卡片、编辑/删除按 `id`/`sent`/`text` 基准冲突停写。
   - **全量验证**：全仓库所有代码文件均 `<= 20,000` B（`git diff --check` 通过）；`bash tests/run.sh`（263 symbols / 47 files、全部 32 项 `.cjs`、10 项 Python、Swift `test_lid.py` 与 `install_check.py`）100% 通过；`herdr-app check mods/studio` 与 `mods/studio-home` 通过；6 个 Swift 工具 `-O` 零警告。
 
+- **2026-12-25 21:09:22 +08:00** 三种主 Agent 均可派发和复用三种 Herdr helper。改动在 ../ferret/docs/skills/herdr-helper/scripts/launch.py:103，Studio 代码未改。已同步安装包和共享技能，t2s 只读预检通过，测试及备份见 ../ferret/HANDOFF.md。
+
 - **2026-12-25 20:54:08 +08:00** 分支 `fix/bug修复和优化` 首轮全仓库 Bug 修复与高/中高收益性能优化完成（新增 `mods/studio/runtime/launcher_ops.py` 并纳入 `install.py` 强依赖），全量测试通过后交由 `t2z` 独立审查并完成两轮收尾加固（见上条）。
+
+- **2026-12-25 20:17:06 +08:00** main 已推送至 aa89aa8。工作区排序（e434421）和 feat/分支功能优化（2a739c9）均已合入 origin/main，已删除两个本地分支及工作树。运行 `git branch -a && git worktree list` 核对。Studio 的工作树登记已清空，关闭历史仍在。项目 .cache/ 已清空，旧记录中的缓存截图已清除。分支日志见 log/closed-branches/ 下对应提交短号。
 
 - **2026-12-25 20:14:16 +08:00** 本次仅推送 main 到 origin/main，含 4281465 之后到 2a739c9 的 4 个提交及本条记录。推送前远端为 4281465，差异检查通过。接手运行 `git status -sb` 核对同步状态。
 
@@ -49,5 +70,7 @@
 - **2026-12-25 12:12:00 至 17:19:11 +08:00**（已合并压缩的早期交付记录）：
   - **16:44:42 至 17:19:11**：移除旧工作树入口后实现按分支隔离 Agent 新对话与同分支共享目录（`mods/studio/agent_branch.js`、`agent_branch.py`），校验 Git 元数据并每分钟回收已并入主分支且干净无占用的 Studio 工作目录，实测中文分支 `侧栏优化`、`功能/侧栏优化` 通过，合入 `main`（3402e9b → 4281465）并热装。日志：`log/branch-only-tests.log`、`log/agent-branch-tests.log`、`log/shared-branch-tests.log`。
   - **12:12:00 至 15:24:11**：完成待办卡片改造与阴影/横滑/展开修复（`mods/studio/todos.js`、`todo_motion.js`、`todo_drop.js`、`layouts/studio.json`），支持右侧叠放、横向翻卡、逐张展开、侧边抛飞删除与 7 天历史归档自动清理，合入 `main`（2deab0e → 53c6d7c）并热装。验证：`node tests/todos.cjs`、日志 `log/todo-{stack,horizontal,flow,edge-full}-tests.log`、截图 `.cache/todo-stack/`。
+
+- **2026-12-25 12:12:00 +08:00** feat/todo-cards 基于 f4a5092 完成待办卡堆、展开动画、长文本预览、拖放与 7 天历史。实现见 mods/studio/ 下 todo_motion.js、side.js、todos.js、todo_drop.js。说明见 TODOS.md，测试见 tests/todos.cjs。后续调整见上方记录。
 
 - **2026-12-25 01:05:06 至 01:32:55 +08:00** `fix/per-agent-branches` 合入 `main`（2709e7c）并热装；待办与工作区共用 `frame.js` 高亮、⌘Enter 保存与草稿粘贴（787a7ed）。日志：`log/agent-branches-final.log`、`log/todos-draft.log`。

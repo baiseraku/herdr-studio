@@ -74,6 +74,39 @@ const api=new Function(...Object.keys(bindings),src("review")+
   api.watchReview(view,cx);await flush();
   assert.deepEqual(s.limits,{});
   assert.deepEqual(jumps,[0]);
+  // Leave before the delayed commit read starts, then return to the same repository.
+  const latest=s.info.review.commits[0].sha;
+  api.expandCommit(view,cx,latest);
+  view.s={browse:true};
+  await flush();
+  view.s=s;
+  s.resume=true;
+  api.watchReview(view,cx);await flush();
+  api.watchReview(view,cx);await flush();
+  assert.equal(s.busy,null,"leaving during commit lookup must not wedge the review panel");
+  assert.equal(s.expanded,latest);
+  assert.deepEqual(s.files,[]);
+  const beforeResumeTick=calls.length;
+  tick();await flush();
+  assert.equal(calls.length,beforeResumeTick+1);
+  // A branch signal must not wait for a slow page from the previous branch.
+  const old=s.info.review;
+  const beforeSwitch=locates;
+  const sleepers=[];
+  const slow={...cx,spawn:fn=>tasks.push(fn(slow)),sleep:()=>new Promise(resolve=>sleepers.push(resolve))};
+  api.moreHistory(view,slow);
+  assert.equal(s.busy,"more");
+  assert.equal(sleepers.length,1);
+  scope.hint="new-branch";
+  api.watchReview(view,cx);
+  assert.equal(s.busy,"overview");
+  await tasks.at(-1);
+  assert.equal(locates,beforeSwitch+1);
+  assert.notEqual(s.info.review,old);
+  assert.equal(s.busy,null);
+  for(const finish of sleepers) finish();
+  await flush();
+  assert.equal(s.busy,null);
   scope.key="other";api.watchReview(view,cx);assert.equal(s.expanded,null);await flush();
   assert.equal(s.error,null);
   console.log("Combined review, partial staging, history pagination, root commit and stale detail passed");
@@ -90,4 +123,16 @@ const api=new Function(...Object.keys(bindings),src("review")+
   });
   next({s:{info:{review:data}}});next({s:{info:{review:data}}});
   assert.deepEqual(offsets,[1,3]);assert.deepEqual(rows.map(r=>r.sha),["a","b"]);
+}
+
+// Repaints share one file count, including partially staged files, until refresh.
+{
+  const count=new Function(src("changes")+";return changeCount")();
+  let reads=0;
+  const item={get path(){reads++;return "both";}};
+  const snapshot={index:[item],work:[item],new:[{path:"new"}]};
+  for(let i=0;i<100;i++) assert.equal(count(snapshot),2);
+  assert.equal(reads,2);
+  assert.equal(count({...snapshot,new:[]}),1);
+  assert.equal(reads,4);
 }

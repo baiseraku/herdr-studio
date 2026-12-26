@@ -199,12 +199,14 @@ def limit_rows(rows, title, warnings):
     # Leave space in the Ferret response for the other groups and history.
     # Budget the escaped JSON, since non-ASCII paths cost more on the wire.
     budget = 500_000
+    shown = []
     for i, row in enumerate(rows):
         budget -= len(json.dumps(row)) + 2
         if budget < 0:
             warnings.append(f'{title}文件过多，仅显示前 {i} 项')
-            return rows[:i]
-    return rows
+            break
+        shown.append(row)
+    return shown
 
 
 def review(folder, query, head):
@@ -224,12 +226,15 @@ def review(folder, query, head):
         warnings = []
         for group, title in [('work','未暂存'),('index','已暂存'),('new','未跟踪')]:
             try:
-                if group == 'new':
-                    names = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z'], timeout=4, errors='replace')
-                    data[group] = [dict(path=p, group='new', kind='?') for p in names.split('\0') if p]
-                else:
-                    data[group] = changed(folder, group)
-                data[group] = limit_rows(data[group], title, warnings)
+                if group != 'new':
+                    # Release the full group before parsing the next diff.
+                    data[group] = limit_rows(changed(folder, group), title, warnings)
+                    continue
+                names = read_git(folder, ['ls-files', '--others', '--exclude-standard', '-z'], timeout=4, errors='replace')
+                # Stop materializing names as soon as the response budget is full.
+                rows = (dict(path=m.group(), group='new', kind='?')
+                        for m in re.finditer(r'[^\0]+', names))
+                data[group] = limit_rows(rows, title, warnings)
             except (ReviewError, subprocess.TimeoutExpired, UnicodeError):
                 data[group] = []
                 warnings.append(title+'列表未能完整读取')

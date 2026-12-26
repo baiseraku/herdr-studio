@@ -19,12 +19,14 @@ function normalizePath(p) {
 function evictInactive(source,activeDoc) {
   const tabs=source.tabs;
   if(!tabs || tabs.length<=MAX_CACHED_TABS) return;
+  // Reserve a cache slot for in-flight reads before they allocate an editor.
   const loaded=tabs.filter(d=>d!==activeDoc && !d.retired && !d.draft && !d.transfer &&
-    (d.editor || d.data));
+    (d.loading || d.editor || d.data));
   if(loaded.length<=MAX_CACHED_TABS) return;
   loaded.sort((a,b)=>(a.lastUsed||0)-(b.lastUsed||0));
   for(const doc of loaded.slice(0,loaded.length-MAX_CACHED_TABS)) {
     doc.serial=(doc.serial||0)+1;
+    doc.loading=false;
     doc.editor?.release();
     doc.editor=null;
     doc.data=null;

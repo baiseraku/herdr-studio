@@ -168,5 +168,21 @@ view.load=()=>loads.push(view.s.path);
   assert.equal(lruPair.mine.tabs[1].data,null);
   assert(lruPair.mine.tabs[10].data && lruPair.mine.tabs[10].editor);
   sessions.retire(lruPair);
+  // Delayed completions used to bypass eviction until the next tab switch.
+  const slow=view.pair=createPair("/slow",null,"t4");
+  view.s=slow.mine;
+  const replies=[];
+  const reader=load("main","Studio",{...sessions,...docs,...ui,View:class {},
+    live:()=>false,prepareEditor(s){s.editor=resource();},
+    read:path=>new Promise(resolve=>replies.push(()=>resolve({text:path})))});
+  view.load=reader.Studio.prototype.load;
+  for(let i=0;i<30;i++) view.open("/slow/"+i+".txt",cx);
+  for(const reply of replies.reverse()) reply();
+  await flush();
+  assert.equal(slow.mine.tabs.filter(d=>d.data).length,9);
+  assert.equal(slow.mine.tabs.filter(d=>d.editor).length,9);
+  assert.equal(view.s.data.text,"/slow/29.txt");
+  assert(slow.mine.tabs.slice(-9).every(d=>d.data?.text===d.path));
+  sessions.retire(slow);
   console.log("Document tabs, multi-open, paging, drafts, mirror rebind, delayed reads and cleanup passed");
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -52,7 +52,7 @@ export async function listMirror(s,dir,serial) {
     if(serial!==s.listId) return;
     const unchanged=sameList(s.entries,result.entries) && s.total===result.total && !s.listError;
     s.pollIdle=unchanged?(s.pollIdle||0)+1:0;
-    s.entries=result.entries;
+    if(!unchanged) s.entries=result.entries;
     s.total=result.total;
     s.listError=null;
   } catch(e) {
@@ -61,7 +61,6 @@ export async function listMirror(s,dir,serial) {
 }
 
 export async function mirrorFile(s,serial,mode) {
-  s.loading=true;
   try {
     if((mode==="render" || mode==="page") && s.snapshot && !s.error) return s.snapshot;
     const data=await request(mode==="refresh"?"refresh":"get",s,s.path);
@@ -86,16 +85,27 @@ function pollDelay(s) {
   return idle>=3?30000:idle>=1?15000:5000;
 }
 
+export function checkMirror(view,s,cx) {
+  if(view.width<210 && !s.draft) {
+    s.pollMissed=true;
+    return;
+  }
+  if(host()?.visible===false ||
+     layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) return;
+  s.pollMissed=false;
+  if(s.browse) {
+    if(!s.listing) view.list(cx);
+  } else if(!s.loading) view.load(cx,"poll");
+}
+
 export function pollMirror(view,s,id,cx) {
   s.pollIdle=0;
+  s.pollMissed=false;
   cx.spawn(async cx=>{
     while(id===view.generation && !view.closed) {
       await cx.sleep(pollDelay(s));
       if(view.closed || id!==view.generation || !s.remote) return;
-      if(host()?.visible===false || layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) continue;
-      if(s.browse) {
-        if(!s.listing) view.list(cx);
-      } else if(!s.loading) view.load(cx,"poll");
+      checkMirror(view,s,cx);
     }
   });
 }

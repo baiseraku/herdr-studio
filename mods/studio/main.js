@@ -18,21 +18,20 @@ import { beginEdit, editable, editKey, editPanel, checkDisk } from "./edit.js";
 import { createPair, sources, tabHeight } from "./sources.js";
 import { changes } from "./changes.js";
 import { recenter, zoomTo } from "./pan.js";
-import { discover, listMirror, mirrorFile, pollMirror, localFile } from "./mirror.js";
+import { discover, listMirror, mirrorFile, checkMirror, localFile } from "./mirror.js";
 import { startMotion, stopMotion, transition, moving, rail } from "./motion.js";
 import { startStatus, status } from "./status.js";
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, focused, panes, home, theme, settings, exec, watchFolder, shared, setShared, checking, run, notify, layout, window as host } from "herdr";
+import { spaces, focused, panes, theme, settings, exec, shared, setShared, checking, run, notify, window as host } from "herdr";
 import { files, initFilter, toolbar } from "./files.js";
 import { action } from "./ui.js";
 import { sidebar, brand, terminalHeader, watchInbox } from "./side.js";
 import { live, syncWeb, previewInset } from "./web.js";
 import { props } from "herdr";
-import { prepareEditor, previewText, read, display, rich, presentation } from "./preview.js";
+import { watchPreview } from "./preview_watch.js";
+import { prepareEditor, previewText, read, display, rich } from "./preview.js";
 
-const ignore=/(^|\/)(\.|node_modules\/|dist\/|build\/|target\/|log\/|vendor\/|__pycache__\/)|(?:secret|credential|token|password|auth)\w*\.json$/i;
-const parent=p=>p.slice(0,p.lastIndexOf("/"))||"/";
 const sameBox=(a,b)=>a?.width===b.width && a?.height===b.height && a?.top===b.top;
 
 
@@ -132,7 +131,10 @@ export default class Studio extends View {
         else this.load(cx,"select");
       }
     }
-    if(this.s.remote) syncMirrorGit(this,cx);
+    if(this.s.remote) {
+      syncMirrorGit(this,cx);
+      if(this.s.pollMissed && this.width>=210) checkMirror(this,this.s,cx);
+    }
     const link=shared("studio.open");
     if(link && (!link.tab || link.tab===f?.tab) && (!link.terminal || link.terminal===f?.terminal)) {
       if(link.mirror && this.pair.mine.discovering) return;
@@ -159,7 +161,9 @@ export default class Studio extends View {
     const s=this.s, dir=s.dir;
     if(!dir) return;
     const serial=s.listId=(s.listId||0)+1;
+    s.listing=true;
     cx.spawn(async cx=>{
+      if(this.closed || serial!==s.listId) return;
       if(s.remote) {
         await listMirror(s,dir,serial);
         if(!this.closed && serial===s.listId) cx.notify();
@@ -173,7 +177,10 @@ export default class Studio extends View {
         s.entries=r.stdout.split("\0").filter(Boolean).sort();
         s.listError=null;
       } catch { if(serial===s.listId) s.listError="无法读取目录"; }
-      if(!this.closed && serial===s.listId) cx.notify();
+      if(!this.closed && serial===s.listId) {
+        s.listing=false;
+        cx.notify();
+      }
     });
   }
   open(path,cx,manual=true) {
@@ -189,6 +196,7 @@ export default class Studio extends View {
     if(s.remote && mode==="refresh") s.error=null;
     const serial=s.serial=(s.serial||0)+1;
     if(!s.remote && live(s)) {
+      s.loading=false;
       s.data=null;
       s.revision=Date.now();
       s.updated=new Date().toTimeString().slice(0,8);
@@ -196,7 +204,9 @@ export default class Studio extends View {
       if(mode!=="select") cx.notify();
       return;
     }
+    s.loading=true;
     cx.spawn(async cx=>{
+      if(this.closed || serial!==s.serial) return;
       try {
         const path=s.remote?await mirrorFile(s,serial,mode):s.path;
         if(this.closed || !path || serial!==s.serial) return;
@@ -230,52 +240,7 @@ export default class Studio extends View {
     });
   }
   watch(cx) {
-    const s=this.s;
-    const dir=s.browse?s.dir:parent(s.path);
-    const root=s.root && s.root!==home() && s.root!=="/" && (dir===s.root || dir.startsWith(s.root+"/"))?s.root:dir;
-    if(this.watching===s && this.root===root && this.isRemote===!!s.remote) return;
-    this.isRemote=!!s.remote;
-    this.watching=s;
-    this.root=root;
-    this.pending?.cancel();
-    const id=this.generation=(this.generation||0)+1;
-    if(!root) return;
-    if(s.remote) return pollMirror(this,s,id,cx);
-    cx.spawn(async cx=>{
-      let pending;
-      while(id===this.generation && !this.closed) {
-        let paths=[];
-        if(!s.on && root!==home() && root!=="/") {
-          try {
-            this.pending=pending||watchFolder(root);
-            paths=await this.pending;
-            if(id!==this.generation || this.closed) return;
-            // Arm the next watch before rendering so rapid saves are queued.
-            this.pending=pending=watchFolder(root);
-            pending.catch(()=>{});
-            if(s.diff && paths.some(p=>/\/\.git\/(HEAD|index|packed-refs|refs\/.*)$/.test(p))) paths=[];
-            if(paths.length && paths.every(p=>p!==root && p!==s.path && ignore.test(p.slice(root.length+1)))) continue;
-          } catch { pending=null; if(id!==this.generation || this.closed) return; await cx.sleep(4000); }
-        } else {
-          await cx.sleep(4000);
-          if(id!==this.generation || this.closed) return;
-          if(this.width<210 || host()?.visible===false ||
-              layout()?.children?.find(n=>n.id==="workspace")?.children?.find(n=>n.id==="preview")?.hidden) continue;
-        }
-        if(id!==this.generation || this.closed) return;
-        await cx.sleep(180);
-        if(id!==this.generation || this.closed) return;
-        if(s.browse && (!paths.length || paths.some(p=>p===root || parent(p)===s.dir))) this.list(cx);
-        // A native remote deck is transferred in full on open or explicit refresh.
-        if(s.on && !s.browse && presentation.test(s.path)) continue;
-        if(live(s)) {
-          const assets=paths.some(p=>p.startsWith(parent(s.path)+"/") && /\.(css|js|mjs|svg|png|webp|jpe?g|json|woff2?)$/i.test(p) && !ignore.test(p.slice(root.length+1)));
-          if(paths.includes(s.path) || paths.includes(root) || assets || (!paths.length && root!==home() && root!=="/")) this.load(cx);
-          continue;
-        }
-        if(!s.browse && (!paths.length || paths.includes(root) || paths.includes(s.path) || paths.includes(parent(s.path)))) this.load(cx);
-      }
-    });
+    watchPreview(this,cx);
   }
   close() {
     if(this.s) this.s.drag=null;

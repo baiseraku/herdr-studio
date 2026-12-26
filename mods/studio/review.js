@@ -88,7 +88,11 @@ function fetchReview(view,cx,kind,query,done) {
     } catch(e) {
       if(valid()) s.error=e.message||"Git 读取失败，请重试";
     } finally {
-      if(valid()) {s.busy=null;cx.notify();}
+      // Leaving the panel discards the reply, but must release its busy state.
+      if(id===s.request && !s.retired && !view.closed) {
+        s.busy=null;
+        if(view.s===s) cx.notify();
+      }
     }
   });
 }
@@ -106,6 +110,8 @@ export function refreshReview(view,cx) {
       info.review.offset=s.info.review.offset;
     }
     s.info=info;
+    // Resume a commit interrupted by a tab switch only after checking HEAD.
+    if(s.expanded && !s.files && info.review) loadCommit(view,cx,s.expanded);
   });
 }
 
@@ -116,7 +122,11 @@ export function expandCommit(view,cx,sha) {
   s.files=null;
   s.commitWarnings=[];
   delete s.limits.commit;
-  if(!s.expanded) return;
+  if(s.expanded) loadCommit(view,cx,sha);
+}
+
+function loadCommit(view,cx,sha) {
+  const s=view.s;
   fetchReview(view,cx,"commit",{sha},info=>{
     s.files=info.review.files;
     s.commitWarnings=info.review.warnings||[];
@@ -179,7 +189,8 @@ export function watchReview(view,cx) {
   Object.assign(s,{scope,key,signal,working,resume:false});
   if(resume && s.detail && !s.data) refreshReview(view,cx);
   else if((refresh || s.pendingRefresh) && !s.detail) {
-    if(!changed && s.busy==="commit") s.pendingRefresh=true;
+    // A branch change invalidates pagination even within the same directory.
+    if(!changed && !switched && (s.busy==="commit" || s.busy==="more")) s.pendingRefresh=true;
     else {
       s.pendingRefresh=false;
       refreshReview(view,cx);

@@ -116,6 +116,47 @@ class MirrorGit(unittest.TestCase):
         self.assertEqual(result['files'], shown)
         self.assertIn('提交', result['warnings'][0])
 
+    def test_release_truncated_group(self):
+        import git_history
+        import weakref
+
+        class Rows(list):
+            pass
+
+        refs = []
+        def large_group(folder, group):
+            if refs:
+                self.assertIsNone(refs[0](), 'previous full file group still retained')
+            rows = Rows([dict(path='x' * 500000)])
+            refs.append(weakref.ref(rows))
+            return rows
+
+        with patch.object(git_history, 'changed', large_group), \
+             patch.object(git_history, 'read_git', return_value=''):
+            result = git_history.review(self.repo, {}, '')
+        self.assertEqual(len(refs), 2)
+        self.assertEqual(len(result['warnings']), 2)
+
+    def test_untracked_budget(self):
+        import git_history
+        names = ['目录/文件\n' + str(i) for i in range(20000)]
+        raw = '\0'.join(names) + '\0'
+        with patch.object(git_history, 'changed', return_value=[]), \
+             patch.object(git_history, 'read_git', return_value=raw):
+            result = git_history.review(self.repo, {}, '')
+        shown = result['new']
+        self.assertTrue(0 < len(shown) < len(names))
+        self.assertEqual([row['path'] for row in shown], names[:len(shown)])
+        self.assertEqual(result['warnings'], [f'未跟踪文件过多，仅显示前 {len(shown)} 项'])
+        size = len(json.dumps(shown))
+        self.assertLessEqual(size, 500000)
+        self.assertGreater(size + len(json.dumps(dict(path=names[len(shown)], group='new', kind='?'))) + 2, 500000)
+        # Never exhaust an iterator once the warning has been issued.
+        def rows():
+            yield {'path': 'x' * 500000}
+            self.fail('read beyond the budget')
+        self.assertEqual(git_history.limit_rows(rows(), '未跟踪', []), [])
+
     def test_rename_delete_binary(self):
         self.git('mv', 'doc', 'renamed.md')
         (self.repo / 'binary').write_bytes(b'\0bin')

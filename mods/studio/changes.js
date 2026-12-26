@@ -91,6 +91,17 @@ function commitRow(view,row,i) {
     .child(icon(open?"collapse":"expand",14,t.dim));
 }
 
+// Overview refreshes replace the snapshot. Pagination only appends commits.
+const counts=new WeakMap();
+function changeCount(data) {
+  if(!counts.has(data)) {
+    const paths=new Set();
+    for(const [key] of groups) for(const file of data[key]) paths.add(file.path);
+    counts.set(data,paths.size);
+  }
+  return counts.get(data);
+}
+
 function overview(view) {
   const s=view.s,t=theme(),info=s.info,data=info?.review;
   const panel=v_flex().id("review-list").flex_1().min_h(0).px(10).py(6)
@@ -105,7 +116,7 @@ function overview(view) {
       .child(muted("当前目录没有 Git 仓库"));
   }
   const active=groups.filter(([k])=>data[k].length);
-  const count=new Set(active.flatMap(([k])=>data[k].map(f=>f.path))).size;
+  const count=changeCount(data);
   // Leave room for recent history, even with large working trees.
   const initial=active.length===1?7:active.length===2?4:3;
   panel.child(section(s,"changes","工作区变更",count));
