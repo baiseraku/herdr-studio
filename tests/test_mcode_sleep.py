@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 from pathlib import Path
 import sqlite3
+import tempfile
 import sys
 import unittest
 from unittest.mock import patch
@@ -16,6 +17,24 @@ WELCOME = '███╗   ███╗ ██████╗\n╭─ MCode ─�
 
 
 class MCodeChecks(unittest.TestCase):
+    def test_mcode_nonlogin_nvm(self):
+        tmp = tempfile.TemporaryDirectory(dir=".cache")
+        self.addCleanup(tmp.cleanup)
+        nvm = Path(tmp.name).resolve() / "nvm"
+        (nvm / "alias").mkdir(parents=True)
+        (nvm / "alias/default").write_text("24\n")
+        for version in ("v24.1.1", "v24.10.3", "v25.0.0"):
+            folder = nvm / "versions/node" / version / "bin"
+            folder.mkdir(parents=True)
+            for name in ("mcode", "node"):
+                (folder / name).touch(mode=0o700)
+        env = {"NVM_DIR": str(nvm), "PATH": "/test/missing"}
+        launcher_ops.mcode_path(env)
+        self.assertEqual(env["PATH"], str(nvm / "versions/node/v24.10.3/bin") + ":/test/missing")
+        env["PATH"] = str(folder)
+        launcher_ops.mcode_path(env)
+        self.assertEqual(env["PATH"], str(folder))
+
     def test_new_screen(self):
         self.assertTrue(history.empty_prompt('mcode', WELCOME, blank=True))
         for bad in (WELCOME.replace('  Ask', ' draft Ask'), WELCOME.replace('/work', '◇ title'),

@@ -188,6 +188,7 @@ def install(home=HOME, icon=ICON):
     tool_specs = [
         ('annotate', [ROOT/'Annotate.swift', models, source/'PreviewAnnotationDrawing.swift',
                       source/'PreviewAnnotationOverlay.swift']),
+        ('chat-paste', [ROOT/'ChatPaste.swift']),
         ('lid', [ROOT/'Lid.swift']),
         ('save-as', [ROOT/'SaveAs.swift']),
         ('web', [ROOT/'Web.swift']),
@@ -202,6 +203,9 @@ def install(home=HOME, icon=ICON):
         logo = logo_future.result()
     module = Path('mods/studio')
     files.update(textures)
+    for name in ("codex", "antigravity", "mcode"):
+        avatar = module/"harness"/(name+".svg")
+        files[avatar] = ROOT/avatar
     # Both sets are offline assets. Include their original license notices.
     for folder in ('icons', 'formats'):
         icon_dir = module/folder
@@ -237,7 +241,7 @@ def deploy(home, files, tools=()):
                 'commit_text.py','mirror.py','remote_save.py',
                 'slides.py','table.py','transfer.py','transfer_io.py','reply_files.py','reply_stat.py')}
     required.update(module/'runtime'/name for name in (
-        '__init__.py','store.py','helper_options.py','history.py','reply.py','chat.py','osc_resume.py','launcher.py',
+        '__init__.py','store.py','helper_options.py','history.py','reply.py','chat.py','chat_events.py','chat_menu.py','osc_resume.py','launcher.py',
         'launcher_ops.py','agent_launcher.py','session_hook.py','dormancy.py','ctl.py','setup.py'))
     required.update(module/'templates'/name for name in ('codex.md','agy.md','mcode.md'))
     for relative, source in files.items():

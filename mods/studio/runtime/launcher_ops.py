@@ -1,10 +1,38 @@
 """Process control and sleep/switch lifecycle operations for ManagedLauncher."""
 import os
+from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import time
 
 from . import history, store
+
+
+def mcode_path(env):
+    """Herdr templates use a non-login shell, where nvm may not be on PATH."""
+    path = env.get("PATH", os.defpath)
+    if shutil.which("mcode", path=path):
+        return
+    root = Path(env.get("NVM_DIR") or Path.home() / ".nvm")
+    if not root.is_absolute():
+        return
+    try:
+        alias = (root / "alias/default").read_text().strip().lstrip("v")
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", alias):
+            return
+        versions = []
+        for version in (root / "versions/node").iterdir():
+            if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version.name):
+                if (version.name[1:] + ".").startswith(alias + "."):
+                    versions.append((tuple(map(int, version.name[1:].split("."))), version))
+        if versions:
+            folder = str(max(versions)[1] / "bin")
+            if all(shutil.which(name, path=folder) for name in ("node", "mcode")):
+                env["PATH"] = folder + os.pathsep + path
+    except (OSError, UnicodeError, ValueError):
+        return
 
 
 def make_pipe():

@@ -29,7 +29,7 @@ export const glyphs={
   switchRepo:"chevrons-up-down", clean:"circle-check",
   dirty:"circle-alert",
 
-  directory:"folder",
+  directory:"folder", copy:"copy", quote:"quote", attach:"paperclip",
 };
 
 export function icon(name,size=15,color) {

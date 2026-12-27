@@ -60,6 +60,11 @@ export function initTodos(view,cx) {
     context,keystroke:"cmd-enter",action:saveAction
   })));
   view.todoInput=TextareaState.new({placeholder:"写下要交给 Agent 的任务…",rows:6});
+  view.todoFilled=(card,target,cx)=>{
+    if(view.closed || !view.todos.includes(card) || card.sent) return;
+    const pending=view.todoLists.pending;
+    removeTodo(view,card,pending,pending.indexOf(card),cx,target);
+  };
   view.fillCard=(card,target,cx)=>{
     if(view.todoBusy || !view.todos.includes(card) || card.sent || view.todoEdit) return;
     clearTodoPreview(view);
@@ -70,10 +75,7 @@ export function initTodos(view,cx) {
       try {
         const ok=await fillTodo(target,card.text,
           ()=>!view.closed && view.todoBusy===card && view.todos.includes(card),cx);
-        if(ok && !view.closed && view.todos.includes(card)) {
-          const pending=view.todoLists.pending;
-          removeTodo(view,card,pending,pending.indexOf(card),cx,target);
-        }
+        if(ok) view.todoFilled(card,target,cx);
       } catch(err) {
         todoWarn(err.message||"请检查对话输入框");
       } finally {

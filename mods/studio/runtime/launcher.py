@@ -64,6 +64,8 @@ class ManagedLauncher:
             STUDIO_INSTANCE_ID=self.instance,
             STUDIO_RUNTIME_CTL=self.ctl,
         )
+        if agent == "mcode" and self.binary == "mcode":
+            ops.mcode_path(self.env)
         if agent == "codex":
             self.env.update(
                 CODEX_HOME=str(self.home),

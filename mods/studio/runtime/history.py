@@ -193,6 +193,13 @@ def _mcode_footer(lines, title, row, blank):
                 and any(s.startswith("╭─") for s in lines[:-4])
                 and any(s.startswith("╰─") and s.endswith("╯") for s in lines[:-4])
                 and "◇" not in footer and " │ " in footer and "✦ " in footer)
+    # New MCode puts the workspace before the session title.
+    if row and row.get("cwd"):
+        workspace, separator, rest = footer.partition(" │ ")
+        if separator and (workspace == Path(row["cwd"]).name or
+                          workspace == row["cwd"] or
+                          (workspace.startswith("~/") and Path(workspace).expanduser() == Path(row["cwd"]))):
+            footer = rest
     if not title or not footer.startswith("◇ "):
         return False
     shown, sep, _ = footer[2:].partition(" │")
@@ -238,7 +245,8 @@ def empty_prompt(agent, text, title=None, *, row=None, blank=False):
         if not lines[i - 1].startswith("──") or not lines[i + 1].startswith("──"):
             continue
         footer = " ".join(lines[i + 2:])
-        return agent == "agy" and lines[i] == ">" and "? for shortcuts" in footer
+        return ((agent == "agy" and (lines[i] == ">" or lines[i].startswith("> Auto mode:")))
+                and "? for shortcuts" in footer)
     return False
 
 

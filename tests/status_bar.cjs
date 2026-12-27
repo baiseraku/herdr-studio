@@ -46,7 +46,8 @@ for(const barWidth of [780,1712]){
   const sharedView={barWidth,gitScope:api.gitScope(),
     gitInfo:{choice:"studio",repo:{cwd:"/work/studio",branch:"main",label:"main"}}};
   api.status(sharedView);
-  assert.deepEqual(texts.slice(-3),["studio","｜","main"]);
+  assert.deepEqual(texts.slice(-5,-2),["studio","｜","main"]);
+  assert.deepEqual(texts.slice(-2),["GUI","TUI"]);
   for(const id of ["aliyun-relay","task-awake","git-branch"]){
     const style=items.get(id);
     assert.equal(style.h,26,id);
@@ -66,10 +67,10 @@ for(const barWidth of [780,1712]){
   repo.branch=repo.label="fix/hidden";
   api.setBranchClosed(repo,repo.branch,true);
   api.status(sharedView);
-  assert.deepEqual(texts.slice(-3),["studio","｜","分支已关闭"]);
+  assert.deepEqual(texts.slice(-5,-2),["studio","｜","分支已关闭"]);
   api.setBranchClosed(repo,repo.branch,false);
   api.status(sharedView);
-  assert.deepEqual(texts.slice(-3),["studio","｜","fix/hidden"]);
+  assert.deepEqual(texts.slice(-5,-2),["studio","｜","fix/hidden"]);
   active.pane="p2";
   assert.equal(api.gitScope().cwd,"/empty");
   items.get("git-branch").on_click();

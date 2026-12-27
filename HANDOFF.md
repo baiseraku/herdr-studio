@@ -1,8 +1,38 @@
 # Herdr Studio 交接记录
 
-最后更新 **2026-12-27 06:35:47 +08:00**
+最后更新 **2026-12-27 13:54:18 +08:00**
 
 ## 状态快照
+
+- **2026-12-27 13:54:18 +08:00** `feat/studio-chat-gui` 的 GUI 工作已整理为可提交状态。`bash tests/run.sh` 全部通过，包含 GUI 对话、模型菜单、待办拖入、安装检查和回滚测试。当前 GUI 文件及未提交改动待提交并推送到远端同名分支，随后本地切回 `main` 并删除 GUI 分支。
+
+最后更新 **2026-12-27 14:00:00 +08:00**
+
+## 状态快照
+
+- **2026-12-27 14:00:00 +08:00** feat/studio-chat-gui 继续在本地热装，未合入或推送。AGY 欢迎页没有会话 ID 时，经过欢迎页校验即可进入 GUI，真实 t4y 只读快照返回空历史和有效 token。对话文件链接接入 Studio 预览跳转。排队区为窄卡片、边框分隔、顶部圆角、底部直角并贴住输入框，输入框自身保留圆角。发送按钮移除文字，空闲用纸飞机、运行中插队用向上箭头，消息头不再显示“你”。专项测试、安装版检查和 `git diff --check` 通过。未做真实 AGY 首条投递、中文输入法、鼠标拖入和手机联测。
+
+## 状态快照
+
+- **2026-12-27 13:32:38 +08:00** feat/studio-chat-gui 继续在本地热装，未合入或推送。模型和思考强度请求现在三种 Agent 都会在运行中登记，当前轮次结束后自动打开原生菜单，界面显示旧值到新值。工具行去掉“完成”和耗时，仍保留工具名称、目标、失败与排队状态。排队暂存条比输入框窄 56 点，改为直角并紧贴输入框。轮询不会替换有草稿、附件或暂存消息的编辑器。de-slop 清理了重复说明和工具装饰分隔线，宽屏内容最大 960 点居中。图片附件只显示缩略图和右上角删除按钮。
+  - 相关专项测试通过，完整回归仍在运行，日志 `log/gui-final-suite.log`。安装版最近同步到 `~/.config/herdr-app`，备份 `studio-install-76cfcd1abc6b475285f528f5dabb7027`。实窗截图 `.cache/chat-layout-final.png`。未做真实中文输入法、鼠标拖入和手机接续联测。
+
+## 状态快照
+
+- **2026-12-27 13:26:27 +08:00** feat/studio-chat-gui 继续在本地热装，未合入或推送。按 de-slop 清理聊天页重复说明、工具耗时和装饰分隔线，工具保留具体名称、目标和结果。宽屏对话内容最大 960 点并居中，底栏仓库分支在左、GUI/TUI 在右。模型与思考强度入口读取 Codex/MCode 原生菜单，`/` 命令和 `$` 技能补全保留。排队消息现在是输入框上方独立暂存条，进入历史逐条清除，不再撑高输入框。轮询遇到会话身份变化时保留已有草稿、附件和暂存消息。图片附件只显示缩略图和右上角删除按钮，普通文件保留文件名。截图见 `.cache/deslop-before-desktop.png`、`.cache/deslop-final-desktop.png`、`.cache/chat-layout-final.png`。安装版 `herdr-app check` 通过，最近备份 `studio-install-fd04417b482742b696c7fbbbf73fad84`。
+  - `node tests/chat_menu.cjs`、`node tests/chat.cjs`、`node tests/status_bar.cjs`、`python3 -B tests/test_chat.py` 与 `bash tests/run.sh` 通过，最后完整日志 `log/gui-final-suite.log`。尚未做真实中文输入法、鼠标拖入和手机接续联测。
+
+## 状态快照
+
+- **2026-12-27 13:18:43 +08:00** feat/studio-chat-gui 继续在本地热装，未合入或推送。底栏已改为仓库分支在左、GUI/TUI 滑块在右。聊天页新增模型与思考强度入口，读取 Codex/MCode 原生菜单，`/` 命令补全和 `$` 技能补全，发送后暂存框显示排队消息并按历史事件逐条清除。工具完成耗时已移除，保留调用名称、目标、结果和失败原因。`node tests/chat_menu.cjs`、`node tests/chat.cjs`、`node tests/status_bar.cjs`、`python3 -B tests/test_chat.py`、`bash tests/run.sh`、两处 `herdr-app check` 通过。安装版与工作树 chat.js/chat_menu.js 一致，实窗截图 `build/studio-chat-v4.png`。仍未做真实中文输入法、鼠标拖入和手机接续联测。
+
+## 状态快照
+
+- **2026-12-27 12:28:54 +08:00** feat/studio-chat-gui 工作树热装，未合入或推送。接手 `git status -sb && herdr-app status`。见 README、TODOS.md。chat_activity.js、runtime/chat_events.py 按事件展示工具摘要、等待与排队、模型和上下文。会话完成收起进度，持续追加按首条事件 ID 保持展开。chat.js 修复主动发送跟随与待办拖入，ChatPaste.swift 使用私有临时 PNG 路径。runtime/history.py 兼容 MCode 工作区前缀。t4p 旧版拒发、新版只读预检通过。t4q/t4r 缺 mcode，未收到任务已退出。runtime/launcher_ops.py 给缺命令的 MCode 子进程补充 NVM 数字默认版本，t4s/t4t 已核对 DeepSeek-Flash-1214。
+  - 实窗见 build/studio-chat-v3.png。安装目录备份 studio-install-d8ed4928a33e492f9407104c0ba7fe47、cbd7fe2c30de4241bf0ef07518a3231e、5a42ce1040fd4a329108ab2ed1e5fde7、b64dc2484e9b43248f66c52f3280f1a4、db44c447ea104fafbf50e2672fcc8019（同前缀）。全测 log/gui-v3-suite.log 通过，追加测试 node tests/chat_todo.cjs、tests/chat.cjs、python3 -B tests/test_chat.py 通过，命名剪贴板 PNG/TIFF 转换和权限已验。待真实输入法、鼠标拖入、投递和手机接续联测。CLI 未记录的细节不作猜测。
+
+- **2026-12-27 12:09:09 +08:00** feat/studio-chat-gui 在 df6786f 上更新聊天页，已热装，未合并或推送。运行 `git status -sb && herdr-app status`。见 mods/studio/chat.js、chat_view.js、runtime/chat.py 与 README。回车发送或插队，Shift+回车换行。每个会话留存草稿和滚动位置，新增复制代码、引用、文件路径及历史分页。投递确认前保留草稿，拒绝审批框和非空输入。检查身份与状态，working/idle 用 hc send --if，done 无对应条件，交给 Core 防审批误答。CLI 决定何时处理追问，避免手机同时输入或换会话。
+  - 473 个安装项核对通过，备份 ~/.config/herdr-app/backups/studio-install-41bb0d434d954db4b93ff4b8fc866064。实窗 GUI→TUI→GUI 保持底部和焦点，无报错，见 build/studio-chat-v2.png。node tests/chat.cjs、python3 -B tests/test_chat.py、源码与安装版模块检查通过。t4m 工作中、t4n 空闲只读预检通过，三种状态的 hc 参数用隔离服务验证。全量 bash tests/run.sh 通过，含隔离安装和回滚（log/gui-v2-final.log）。最大变更代码 15,043 字节。待用独立测试会话手动验证中文输入法、历史中段返回、拖放和实际发送，确认手机仅收到一次。
 
 - **2026-12-27 06:35:47 +08:00** 本地 feat/studio-chat-gui 初版已备份热装，未合入 main、未推送。接手运行 `git status -sb && herdr-app status`。底栏滑块和 `herdr-app do studio.toggle-chat` 切换当前分屏。入口 `mods/studio/chat_mode.js:8`、`mods/studio/chat.js:219`、`mods/studio/runtime/chat.py:1`，用法见 README。当前 Codex 实窗 GUI→TUI→GUI 焦点和终端保持，零窗口错误，截图 build/studio-chat-preview.png。466 个安装项比对及三模块检查通过，初次备份 ~/.config/herdr-app/backups/studio-install-1dff89e9192f4d1eab3b2a9c19f08849，side.js 原件在 studio-install-04ae189754074454aa39b1fcf5b806fa。
   - t4n 独立审查完成，启动登记、turn_context 与终端状态栏确认 gpt-6.3-astra low。已按意见修复 agy 进程绑定、MCode 空白判定、草稿休眠保护、Codex 混合事件、快切重读。发送前检查空输入、身份和轮次，Core 只允许 idle。Core 不提供会话 ID 原子条件，仍应避免手机同时输入或换会话。审批用 TUI。
@@ -41,29 +71,3 @@
 - **2026-12-26 13:39:31 +08:00** 本地 main 从 aa89aa8 快进至 0fe85be（含 06ac49a、e8d0438），热安装完成，未推送。以相同提交的修复工作树运行 install.install()，更新 7 个模块文件，458 个安装文件和 5 个工具的执行权限核验通过。studio、studio-home、studio-menu 加载通过，7 个工作区、9 个标签、2 个终端及焦点一致，窗口零错误。备份在 ~/.config/herdr-app/backups/studio-install-e9b0e8e17cc341f6895bb27624754139。原 main 交接记录已整合并另存 stash 32969a0。接手运行 `git status -sb && git log -4 --oneline main`。
 
 - **2026-12-26 13:36:26 +08:00** 开始本地交付。已整合 main 原有的 3 条未提交交接记录，原件备份在修复工作树的 .cache/main-handoff-0ed3d29.md。计划在 `fix/bug修复和优化` 提交后，从 aa89aa8 快进本地 main 并热安装。接手核验 `git status -sb && git log -3 --oneline main`。不推送。
-
-- **2026-12-26 13:29:05 +08:00** 本轮收尾。接手执行 `git status -sb && git diff --check`，包含待纳入的 `mods/studio/preview_watch.js` 与 `tests/preview_watch.cjs`。审查后 `bash tests/run.sh`（log/studio-review-final.log，266 个导入符号、48 个 JS 文件、隔离安装及回滚）和两个源码模块的 herdr-app check 全部通过，修改代码均小于 20,000 B。监听与慢网络为模拟测试，未接真实远端或做实窗像素比对。Studio 仅改工作树，未热装、提交或推送。Codex 本机默认配置已生效，详见下文。
-
-- **2026-12-26 13:28:15 +08:00** Herdr Codex helper `studio-review-1226`（t3w，GPT-6.3-Astra high）已完成独立只读审查，已核对终端最终报告。覆盖 e8d0438 后全部 11 个变更代码和测试文件，未报高风险。主会话已修正 3 个中风险及 1 个低风险回归，未增派 helper。
-  - 接手运行 `node tests/preview_watch.cjs && node tests/review.cjs && python3 -B tests/test_git_mirror.py`。补测监听失败期间遇慢读取后补读、同目录切分支优先于历史翻页、变更文件截断后及时释放原列表、折叠错过镜像轮询后展开仅补读一次。专项和全量已通过。
-  - `python3 -B .cache/bench_tracked.py` 模拟工作区和暂存区各 5 万路径，输出与 HEAD 相同，峰值分配 26.90 → 26.91 MiB。15 万条未跟踪路径复测 37.64 → 1.90 MiB，25.38 → 7.23 ms。详见 log/bench-tracked.log 和 log/bench-untracked-final.log，24 组 UI 对比复测通过。
-
-- **2026-12-26 13:20:39 至 13:24:48 +08:00** 本机新 Codex 对话按用户选择使用自动审查，保留 workspace-write。通过 app-server config/read 验证默认设置与当前项目，不修改 Herdr 启动参数或已有对话。见 [Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
-
-- **2026-12-26 13:20:22 +08:00** `fix/bug修复和优化` 在 e8d0438 上修复提交展开中断后卡住、慢速原生远程读取被定时器反复抢占、异步文档绕过缓存上限。接手执行 `node tests/review.cjs && node tests/preview_watch.cjs && node tests/documents.cjs`。更改在工作树，未提交、热装或推送。
-  - [review.js](mods/studio/review.js) 按请求编号清理忙状态，重返时复核仓库后重载展开项，自动刷新等待翻页。新增 [preview_watch.js](mods/studio/preview_watch.js) 区分定时轮询和文件事件，手动刷新与文件变化仍可抢占。折叠时暂停普通镜像轮询，保留草稿检查，目录内容不变时沿用筛选缓存。30 个倒序返回的普通文件保留当前页和最近 8 个后台页。
-  - [git_history.py](mods/studio/git_history.py) 按响应预算逐项处理未跟踪文件，变更数按快照去重复用。运行 `python3 -B .cache/bench_review.py` 与 HEAD 对比，15 万条合成路径返回相同的 7812 项及提示，Python 处理阶段峰值分配 37.64 → 1.90 MiB，7 次中位 25.38 → 7.35 ms，未测 Git 扫描或整机用量。见 log/bench-review.log。
-  - 沙箱外 `bash tests/run.sh` 通过，含休眠、恢复、隔离安装与回滚（log/studio-check.log）。沙箱内 launchd 不可用，沙箱外 `herdr-app check mods/studio && herdr-app check mods/studio-home` 通过。主题、布局、图标未改，`node .cache/compare-studio-ui.cjs` 对比 24 组深浅主题、宽度和折叠状态的组件调用一致（log/compare-studio-ui.log），未做实窗像素比对。
-
-- **2026-12-26 13:15:28 +08:00** 在 e8d0438 上继续排查。运行 `node tests/documents.cjs` 与 `node tests/review.cjs` 已复现倒序返回的 30 个文件全部驻留、切离再返回后提交读取卡住。已修复复测。原版全测见 log/check-baseline.log，沙箱拒绝 /bin/ps 导致 3 项休眠测试失败，沙箱外单跑 `python3 -B tests/test_runtime_dormancy.py` 6 项通过。保持布局和主题不变，使用隔离安装测试。
-
-- **2026-12-25 22:05:06 +08:00** `fix/bug修复和优化` 的 94 个文件已本地提交为 `06ac49a`，随后运行 `python3 install.py` 完成安装，未合并或推送。接手运行 `git status -sb && herdr-app status`。
-  - `bash tests/run.sh`、源码 Studio 和 studio-home 检查通过。安装后逐字节核对 457 个文件一致，5 个工具可执行；安装版 studio、studio-home 和 studio-menu 的 `herdr-app check` 均通过。Studio 布局、7 个工作区、12 个标签、5 个终端及焦点未变，errors 为空。58 个旧文件备份于 `~/.config/herdr-app/backups/studio-install-d6576174d86b4793a44e7d1190575a7a/`。
-
-- **2026-12-25 21:41:45 +08:00** 两轮审查（review-fixes、t2z）修复路径与符号链接检查、镜像缓存时间戳、Git 切换与建树失败清理、休眠身份和启动器回滚、网页截图代次、合盖保护归属、分屏与待办同步冲突。详见 06ac49a、tests/todos_sync.cjs。全量测试、模块检查和 Swift 编译通过。
-
-- **2026-12-25 21:09:22 +08:00** 三种主 Agent 均可派发和复用三种 Herdr helper。改动在 ../ferret/docs/skills/herdr-helper/scripts/launch.py:103，Studio 代码未改。已同步安装包和共享技能，t2s 只读预检通过，测试及备份见 ../ferret/HANDOFF.md。
-
-- **2026-12-25 20:54:08 +08:00** 首轮修复引入 `mods/studio/runtime/launcher_ops.py` 为安装依赖，t2z 复审见上。
-- **2026-12-25 20:17:06 +08:00** main 已推送 aa89aa8，排序和分支功能已合入，两个分支与工作树已清理。见 log/closed-branches/，旧缓存截图已清除。
-- **2026-12-25 01:05:06 至 20:14:16 +08:00** main 已合入分支隔离与共享工作树（3402e9b → 4281465）、关闭与恢复（2a739c9，SLEEP.md）、排序动效（e434421，tests/workspace_order.cjs）、待办卡堆与草稿（53c6d7c、787a7ed，TODOS.md）。侧栏回归 `node tests/sidebar.cjs`。

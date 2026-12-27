@@ -38,6 +38,7 @@ function verifyTodo(target) {
     (op?.key===id+"@"+created && op.until>Date.now())) return "请先在会话页点「唤醒」，恢复后再拖入";
   if(!current || !created || current.created!==created || current.app!==app) return "对话已变化，请重新拖入";
   if(current.shell || !app || !current.live || id.startsWith("-")) return "只能填入在线 Agent 对话";
+  if(shared("studio.chatViews")?.includes(id+"@"+created+"@"+app)) return "请拖到打开的 GUI 输入框";
   if(!current.ready) return "对话正在工作或等待确认，请稍后再试";
   return null;
 }
@@ -139,12 +140,11 @@ export function watchTodoDrag(view,root) {
     const zoom=drag.zoom;
     if(!drag.browse && Math.hypot(dx,dy)<6*zoom) return;
     const deck=drag.deck;
-    // In the collapsed deck only the grip can start a drop. A swipe
+    // When multiple cards are stacked only the grip starts a drop. A swipe
     // released over a terminal must never paste the task.
-    if(deck && !deck.expanded) {
+    if(deck && !deck.expanded && deck.rows.length>1) {
       if(!drag.browse && Math.abs(dy)>Math.abs(dx)) return;
       drag.browse=true;
-      if(deck.rows.length<2) return;
       const travel=deck.travel;
       const shift=Math.max(-travel,Math.min(travel,Math.round(dx/zoom/3)*3));
       if(shift===drag.shift) return;
@@ -155,8 +155,14 @@ export function watchTodoDrag(view,root) {
     if(deck?.expanded && (drag.card.sent || Math.abs(dx)<=Math.abs(dy))) return;
     drag.tab=activeTab();
     drag.tabs=todoTargets();
+    const f=focused();
+    const target=drag.tabs.get(drag.tab)?.find(p=>p.pane===f?.pane && p.id===f?.terminal);
+    const gui=target && shared("studio.chatViews")?.includes(target.id+"@"+target.created+"@"+target.app);
+    if(gui) drag.gui=target;
     drag.token=Date.now()+"-"+drag.card.id;
-    setShared(gestureKey,{token:drag.token,until:Date.now()+60000,split:drag.tabs.get(drag.tab)?.length>1});
+    setShared(gestureKey,{token:drag.token,card:drag.card.id,
+      gui:gui?{id:target.id,pane:target.pane,created:target.created,revision:shared("studio.chatRevision")}:null,
+      until:Date.now()+60000,split:drag.tabs.get(drag.tab)?.length>1});
     cx.notify();
   }).on_window_mouse_up("left",(e,cx)=>{
     const drag=view.todoDrag;
@@ -179,6 +185,14 @@ export function watchTodoDrag(view,root) {
       const hit=shared(gestureKey);
       clearGesture(view,cx);
       if(hit?.token!==drag.token || hit.until<Date.now() || host()?.active===false) return;
+      if(hit.gui && hit.filled && drag.gui) {
+        view.todoFilled(drag.card,drag.gui,cx);
+        return;
+      }
+      if(hit.gui && !drag.row) {
+        if(hit.x===e.position.x && hit.y===e.position.y) warnTodo("未填入，请在对话就绪后重新拖入");
+        return;
+      }
       if(drag.row) routeTodo(view,drag,drag.row,cx);
       else if(hit.x===e.position.x && hit.y===e.position.y) routeTodo(view,drag,drag.tab,cx,true);
     });
@@ -207,7 +221,7 @@ export function todoHeader(view,normal,t) {
   const content=dragging?h_flex().size_full().px(12).items_center().gap(8).rounded(9)
     .bg(t.selected).text_color(t.accent).text_size(13).font_semibold()
     .child(icon("todo",16)).child(div().truncate().child(
-      g.split?"松开后选择要填入的分屏":"松开填入对话输入框，卡片移入历史待办")):normal;
+      g.gui?"松开追加到当前 GUI 草稿，不会自动发送":g.split?"松开后选择要填入的分屏":"松开填入对话输入框，卡片移入历史待办")):normal;
   return div().id("todo-terminal-drop").size_full().child(content)
     .on_window_mouse_up("left",e=>{
       if(typeof host==="function" && host()?.active===false) return;
